@@ -1,0 +1,32 @@
+# JPH Meetings — Project Brief
+
+## Goal
+Meeting management for the JPH maintenance team: plan meetings with an agenda, run them on a
+projector (meeting mode), record actions and decisions, follow up open actions at the next meeting,
+dashboard with extractable action plan (Excel, CSV, PDF, Word), e-mails (minutes, reminders, weekly
+summary). SAP PM actions are flagged and handed to the planner via Excel. Full spec: `docs/SPEC.md`.
+
+## Decisions already made
+- CMMS is SAP PM; integration by Excel only for now (template to be defined later)
+- Planner creates notifications / work orders in SAP
+- 4 projects, ~20 users each; daily meetings per project
+- English and French (UI, e-mails, exports)
+- Equipment / functional location = free text
+- Username + password accounts created by the admin, no SSO
+- Same platform as JPH Housekeeping: GitHub Pages + Supabase + GitHub Actions + Brevo
+- Separate Supabase project and separate Brevo sender from Housekeeping
+- Reminder time, weekly summary day/time, sender name: Admin › Settings
+- Design: UI UX Pro Max skill data → `design-system/MASTER.md`. LIGHT THEME ONLY, no dark colours.
+- Pushes go straight to `main` (GitHub Pages deploys from it)
+- Roles (Admin; per project Chair / Planner / Member) are a working proposal, to be reviewed later
+
+## Build notes
+- Usernames map to `<username>@jph-meetings.local` in Supabase Auth; users are created by the admin via
+  the `admin_create_user` SQL function. First admin: `supabase/create-admin.sql`.
+- Permissions are enforced in the database (row-level security + `can_manage(project)`); an action
+  owner who does not manage the project can only change its status (trigger `actions_before_write`).
+- Action references are per project: `<PROJECT CODE>-0001`. Status / due-date changes are logged in
+  `action_updates` automatically.
+- `actions_view` adds project, owner, meeting and the computed `overdue` flag.
+- Error codes raised by SQL (`NOT_ALLOWED`, `LAST_ADMIN`, …) are translated in `web/i18n.js`.
+- Re-running `supabase/schema.sql` is safe and never changes users or passwords.

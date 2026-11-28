@@ -1,0 +1,462 @@
+-- JPH Meetings — database schema
+-- Run in Supabase: Dashboard → SQL Editor → New query → paste → Run.
+-- Safe to re-run: uses IF NOT EXISTS / OR REPLACE, never deletes data, users or passwords.
+
+create extension if not exists pgcrypto;
+
+-- ───────────────────────── Tables ─────────────────────────
+
+-- One row per login (auth.users). Global role: admin or user. Project roles live in project_members.
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  username text unique not null,
+  full_name text not null default '',
+  email text not null default '',                -- real address for minutes and reminders (optional)
+  role text not null default 'user' check (role in ('admin','user')),
+  language text not null default 'fr' check (language in ('en','fr')),
+  reminders boolean not null default true,       -- daily action reminder e-mail on/off
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.projects (
+  id serial primary key,
+  code text unique not null check (code ~ '^[A-Z0-9][A-Z0-9-]{1,11}$'),  -- used in action references, e.g. PRJ1-0042
+  name text not null,
+  active boolean not null default true,
+  next_action_no int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Project role: chair (runs meetings), planner (SAP hand-off), member.
+create table if not exists public.project_members (
+  project_id int not null references public.projects(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null default 'member' check (role in ('chair','planner','member')),
+  primary key (project_id, user_id)
+);
+
+create table if not exists public.meeting_series (
+  id serial primary key,
+  project_id int not null references public.projects(id) on delete cascade,
+  name text not null,
+  recurrence text not null default 'daily' check (recurrence in ('daily','weekly','adhoc')),
+  default_time text not null default '08:30',
+  default_location text not null default '',
+  language text not null default 'fr' check (language in ('en','fr')),
+  agenda_template jsonb not null default '[]'::jsonb,          -- [{"title":"Safety","duration_min":5}, …]
+  default_attendees uuid[] not null default '{}',
+  external_recipients jsonb not null default '[]'::jsonb,      -- [{"email":"…","name":"…"}] minutes without a login
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.meetings (
+  id uuid primary key default gen_random_uuid(),
+  series_id int references public.meeting_series(id) on delete set null,
+  project_id int not null references public.projects(id) on delete cascade,
+  title text not null,
+  starts_at timestamptz not null,
+  location text not null default '',
+  chair_id uuid references public.profiles(id),
+  status text not null default 'planned' check (status in ('planned','in_progress','closed')),
+  notes text not null default '',
+  created_by uuid default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  closed_at timestamptz,
+  closed_by uuid references public.profiles(id)
+);
+create index if not exists meetings_project_start on public.meetings (project_id, starts_at desc);
+create index if not exists meetings_series_start on public.meetings (series_id, starts_at desc);
+
+create table if not exists public.agenda_items (
+  id uuid primary key default gen_random_uuid(),
+  meeting_id uuid not null references public.meetings(id) on delete cascade,
+  position int not null default 0,
+  title text not null,
+  presenter_id uuid references public.profiles(id),
+  duration_min int check (duration_min is null or duration_min between 0 and 600),
+  notes text not null default '',
+  is_followup boolean not null default false     -- the automatic "Follow-up of open actions" item
+);
+create index if not exists agenda_items_meeting on public.agenda_items (meeting_id, position);
+
+create table if not exists public.attendance (
+  meeting_id uuid not null references public.meetings(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'present' check (status in ('present','absent','excused')),
+  primary key (meeting_id, user_id)
+);
+
+create table if not exists public.decisions (
+  id uuid primary key default gen_random_uuid(),
+  meeting_id uuid not null references public.meetings(id) on delete cascade,
+  agenda_item_id uuid references public.agenda_items(id) on delete set null,
+  text text not null,
+  created_by uuid default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.actions (
+  id uuid primary key default gen_random_uuid(),
+  project_id int not null references public.projects(id) on delete cascade,
+  number int not null default 0,                 -- set by trigger, per project
+  ref text not null default '',                  -- set by trigger, e.g. PRJ1-0042
+  description text not null check (length(trim(description)) > 0),
+  owner_id uuid references public.profiles(id),
+  due_date date,
+  priority text not null default 'medium' check (priority in ('low','medium','high','critical')),
+  status text not null default 'open' check (status in ('open','in_progress','done','cancelled')),
+  type text not null default 'internal' check (type in ('internal','sap')),
+  equipment text not null default '',            -- equipment / functional location, free text
+  meeting_id uuid references public.meetings(id) on delete set null,          -- raised in
+  agenda_item_id uuid references public.agenda_items(id) on delete set null,
+  created_by uuid default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  closed_at timestamptz,
+  closed_meeting_id uuid references public.meetings(id) on delete set null,
+  -- SAP hand-off (type = 'sap'), handled by the planner
+  sap_object text check (sap_object is null or sap_object in ('notification','work_order')),
+  sap_notif_type text not null default '',
+  sap_priority text not null default '',
+  sap_short_text text not null default '' check (length(sap_short_text) <= 40),
+  sap_long_text text not null default '',
+  sap_state text check (sap_state is null or sap_state in ('pending','exported','created','rejected')),
+  sap_number text not null default '',
+  unique (project_id, number)
+);
+create index if not exists actions_project_status on public.actions (project_id, status);
+create index if not exists actions_owner_open on public.actions (owner_id) where status in ('open','in_progress');
+create index if not exists actions_due_open on public.actions (due_date) where status in ('open','in_progress');
+
+-- History of every change and comment on an action.
+create table if not exists public.action_updates (
+  id bigserial primary key,
+  action_id uuid not null references public.actions(id) on delete cascade,
+  user_id uuid default auth.uid() references public.profiles(id),
+  meeting_id uuid references public.meetings(id) on delete set null,
+  created_at timestamptz not null default now(),
+  old_status text, new_status text,
+  old_due date, new_due date,
+  comment text not null default ''
+);
+create index if not exists action_updates_action on public.action_updates (action_id, created_at);
+
+-- Single-row settings (Admin › Settings).
+create table if not exists public.settings (
+  id int primary key default 1 check (id = 1),
+  timezone text not null default 'Africa/Casablanca',
+  sender_name text not null default 'JPH Meetings',
+  email_minutes boolean not null default true,       -- minutes when a meeting is closed
+  email_reminders boolean not null default true,     -- daily digest per person
+  reminder_time text not null default '07:00' check (reminder_time ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  reminder_days_ahead int not null default 2 check (reminder_days_ahead between 0 and 14),
+  email_weekly boolean not null default true,        -- weekly summary
+  weekly_day int not null default 1 check (weekly_day between 1 and 7),   -- 1 = Monday
+  weekly_time text not null default '08:00' check (weekly_time ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  weekly_recipients text[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+insert into public.settings (id) values (1) on conflict do nothing;
+
+create table if not exists public.email_log (
+  id bigserial primary key,
+  kind text not null,                 -- minutes / reminder / weekly / agenda
+  to_email text not null,
+  subject text not null default '',
+  related_id text,                    -- meeting id, etc.
+  sent_at timestamptz not null default now(),
+  status text not null default 'sent',
+  error text
+);
+
+-- ───────────────────────── Helpers ─────────────────────────
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and role = 'admin' and active);
+$$;
+
+-- Projects the signed-in user can see (admins: all).
+create or replace function public.my_project_ids() returns setof int
+language sql stable security definer set search_path = public as $$
+  select project_id from project_members where user_id = auth.uid()
+  union
+  select id from projects where public.is_admin();
+$$;
+
+-- Signed-in user's role in a project ('admin' for administrators, null if not a member).
+create or replace function public.project_role(p_project int) returns text
+language sql stable security definer set search_path = public as $$
+  select case when public.is_admin() then 'admin'
+              else (select role from project_members where project_id = p_project and user_id = auth.uid()) end;
+$$;
+
+-- May organise meetings and manage all actions of the project.
+create or replace function public.can_manage(p_project int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.project_role(p_project) in ('admin','chair','planner'), false);
+$$;
+
+create or replace function public.meeting_project(p_meeting uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select project_id from meetings where id = p_meeting;
+$$;
+
+-- Usernames map to internal addresses for Supabase Auth (no e-mail is sent to them).
+create or replace function public.username_email(p_username text) returns text
+language sql immutable as $$ select lower(trim(p_username)) || '@jph-meetings.local' $$;
+
+-- ───────────────────────── User management (admin) ─────────────────────────
+
+-- Create a login. Admin only (or anyone while no admin exists yet = first-time setup).
+create or replace function public.admin_create_user(
+  p_username text, p_full_name text, p_password text,
+  p_role text default 'user', p_email text default '', p_language text default 'fr'
+) returns uuid
+language plpgsql security definer set search_path = public, auth, extensions as $$
+declare
+  v_id uuid := gen_random_uuid();
+  v_email text := public.username_email(p_username);
+begin
+  if not public.is_admin() and exists (select 1 from profiles where role = 'admin') then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  if p_username !~ '^[a-zA-Z0-9._-]{3,30}$' then raise exception 'BAD_USERNAME'; end if;
+  if length(coalesce(p_password, '')) < 8 then raise exception 'SHORT_PASSWORD'; end if;
+  if exists (select 1 from auth.users where email = v_email) then raise exception 'USERNAME_TAKEN'; end if;
+
+  insert into auth.users (
+    instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, email_change, email_change_token_new, recovery_token,
+    email_change_token_current, phone_change, phone_change_token, reauthentication_token
+  ) values (
+    '00000000-0000-0000-0000-000000000000', v_id, 'authenticated', 'authenticated', v_email,
+    crypt(p_password, gen_salt('bf')), now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    jsonb_build_object('username', lower(p_username), 'full_name', p_full_name),
+    now(), now(), '', '', '', '', '', '', '', ''
+  );
+  insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+  values (gen_random_uuid(), v_id, v_id::text,
+          jsonb_build_object('sub', v_id::text, 'email', v_email, 'email_verified', true),
+          'email', now(), now(), now());
+
+  insert into public.profiles (id, username, full_name, email, role, language)
+  values (v_id, lower(p_username), trim(p_full_name), lower(trim(coalesce(p_email, ''))),
+          case when p_role = 'admin' then 'admin' else 'user' end,
+          case when p_language = 'en' then 'en' else 'fr' end);
+  return v_id;
+end $$;
+
+create or replace function public.admin_set_password(p_user uuid, p_password text) returns void
+language plpgsql security definer set search_path = public, auth, extensions as $$
+begin
+  if not public.is_admin() and p_user <> auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+  if length(coalesce(p_password, '')) < 8 then raise exception 'SHORT_PASSWORD'; end if;
+  update auth.users set encrypted_password = crypt(p_password, gen_salt('bf')), updated_at = now() where id = p_user;
+end $$;
+
+create or replace function public.admin_update_user(
+  p_user uuid, p_full_name text, p_role text, p_active boolean, p_email text, p_language text
+) returns void
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  if not public.is_admin() then raise exception 'NOT_ALLOWED'; end if;
+  if p_user = auth.uid() and (p_role <> 'admin' or not p_active) then raise exception 'OWN_ADMIN'; end if;
+  update public.profiles set
+    full_name = trim(p_full_name),
+    role = case when p_role = 'admin' then 'admin' else 'user' end,
+    active = p_active,
+    email = lower(trim(coalesce(p_email, ''))),
+    language = case when p_language = 'en' then 'en' else 'fr' end
+  where id = p_user;
+  update auth.users set banned_until = case when p_active then null else 'infinity'::timestamptz end where id = p_user;
+end $$;
+
+-- Any user: own language, e-mail address and reminder preference.
+create or replace function public.update_my_prefs(p_language text, p_email text, p_reminders boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.profiles set
+    language = case when p_language = 'en' then 'en' else 'fr' end,
+    email = lower(trim(coalesce(p_email, ''))),
+    reminders = coalesce(p_reminders, true)
+  where id = auth.uid();
+end $$;
+
+-- Keep at least one active administrator.
+create or replace function public.protect_last_admin() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if old.role = 'admin' and old.active
+     and (tg_op = 'DELETE' or new.role <> 'admin' or not new.active)
+     and not exists (select 1 from public.profiles where role = 'admin' and active and id <> old.id) then
+    raise exception 'LAST_ADMIN';
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+drop trigger if exists profiles_protect_last_admin on public.profiles;
+create trigger profiles_protect_last_admin before update or delete on public.profiles
+for each row execute function public.protect_last_admin();
+
+-- ───────────────────────── Action rules ─────────────────────────
+
+-- Reference numbers per project (PRJ1-0001, PRJ1-0002, …), dates and limits on what owners may change.
+create or replace function public.actions_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_code text; v_no int;
+begin
+  if tg_op = 'INSERT' then
+    update projects set next_action_no = next_action_no + 1 where id = new.project_id
+      returning code, next_action_no into v_code, v_no;
+    new.number := v_no;
+    new.ref := v_code || '-' || lpad(v_no::text, 4, '0');
+    if new.type = 'sap' and new.sap_state is null then new.sap_state := 'pending'; end if;
+  else
+    -- Fixed after creation
+    new.id := old.id; new.project_id := old.project_id; new.number := old.number; new.ref := old.ref;
+    new.created_by := old.created_by; new.created_at := old.created_at;
+    -- Owners who do not manage the project may only change status (with a comment in action_updates).
+    if not public.can_manage(old.project_id) and auth.uid() is not null then
+      if old.owner_id is distinct from auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+      if (new.description, new.owner_id, new.due_date, new.priority, new.type, new.equipment,
+          new.sap_object, new.sap_notif_type, new.sap_priority, new.sap_short_text, new.sap_long_text,
+          new.sap_state, new.sap_number)
+         is distinct from
+         (old.description, old.owner_id, old.due_date, old.priority, old.type, old.equipment,
+          old.sap_object, old.sap_notif_type, old.sap_priority, old.sap_short_text, old.sap_long_text,
+          old.sap_state, old.sap_number) then
+        raise exception 'OWNER_STATUS_ONLY';
+      end if;
+    end if;
+    if new.type = 'sap' and new.sap_state is null then new.sap_state := 'pending'; end if;
+    if new.type = 'internal' then new.sap_state := null; end if;
+  end if;
+  new.updated_at := now();
+  if new.status in ('done','cancelled') and (tg_op = 'INSERT' or old.status not in ('done','cancelled')) then
+    new.closed_at := now();
+  elsif new.status in ('open','in_progress') then
+    new.closed_at := null; new.closed_meeting_id := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists actions_before_write on public.actions;
+create trigger actions_before_write before insert or update on public.actions
+for each row execute function public.actions_before_write();
+
+-- Every status or due-date change is written to the history automatically.
+create or replace function public.actions_log_change() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status is distinct from old.status or new.due_date is distinct from old.due_date then
+    insert into action_updates (action_id, user_id, meeting_id, old_status, new_status, old_due, new_due)
+    values (new.id, auth.uid(), new.closed_meeting_id, old.status, new.status, old.due_date, new.due_date);
+  end if;
+  return new;
+end $$;
+drop trigger if exists actions_log_change on public.actions;
+create trigger actions_log_change after update on public.actions
+for each row execute function public.actions_log_change();
+
+-- Open actions with computed overdue flag (used by dashboard and exports; respects row-level security).
+create or replace view public.actions_view with (security_invoker = true) as
+  select a.*,
+    p.code as project_code, p.name as project_name,
+    o.full_name as owner_name,
+    m.title as meeting_title, m.starts_at as meeting_date,
+    (a.status in ('open','in_progress') and a.due_date is not null
+       and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
+  from public.actions a
+  join public.projects p on p.id = a.project_id
+  left join public.profiles o on o.id = a.owner_id
+  left join public.meetings m on m.id = a.meeting_id;
+
+-- ───────────────────────── Row level security ─────────────────────────
+
+alter table public.profiles enable row level security;
+alter table public.projects enable row level security;
+alter table public.project_members enable row level security;
+alter table public.meeting_series enable row level security;
+alter table public.meetings enable row level security;
+alter table public.agenda_items enable row level security;
+alter table public.attendance enable row level security;
+alter table public.decisions enable row level security;
+alter table public.actions enable row level security;
+alter table public.action_updates enable row level security;
+alter table public.settings enable row level security;
+alter table public.email_log enable row level security;
+
+do $$ declare r record; begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public' loop
+    execute format('drop policy %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+
+-- People: everyone signed in can see names (needed to pick owners and attendees).
+create policy profiles_read on public.profiles for select to authenticated using (true);
+
+-- Projects and members
+create policy projects_read on public.projects for select to authenticated using (id in (select public.my_project_ids()));
+create policy projects_admin on public.projects for all to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy members_read on public.project_members for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy members_admin on public.project_members for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- Meeting series and meetings: members read; admins, chairs and planners write.
+create policy series_read on public.meeting_series for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy series_write on public.meeting_series for all to authenticated using (public.can_manage(project_id)) with check (public.can_manage(project_id));
+create policy meetings_read on public.meetings for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy meetings_insert on public.meetings for insert to authenticated with check (public.can_manage(project_id));
+create policy meetings_update on public.meetings for update to authenticated using (public.can_manage(project_id)) with check (public.can_manage(project_id));
+create policy meetings_delete on public.meetings for delete to authenticated using (public.is_admin() or (public.can_manage(project_id) and status = 'planned'));
+
+create policy agenda_read on public.agenda_items for select to authenticated using (public.meeting_project(meeting_id) in (select public.my_project_ids()));
+create policy agenda_write on public.agenda_items for all to authenticated using (public.can_manage(public.meeting_project(meeting_id))) with check (public.can_manage(public.meeting_project(meeting_id)));
+create policy attendance_read on public.attendance for select to authenticated using (public.meeting_project(meeting_id) in (select public.my_project_ids()));
+create policy attendance_write on public.attendance for all to authenticated using (public.can_manage(public.meeting_project(meeting_id))) with check (public.can_manage(public.meeting_project(meeting_id)));
+create policy decisions_read on public.decisions for select to authenticated using (public.meeting_project(meeting_id) in (select public.my_project_ids()));
+create policy decisions_write on public.decisions for all to authenticated using (public.can_manage(public.meeting_project(meeting_id))) with check (public.can_manage(public.meeting_project(meeting_id)));
+
+-- Actions: members read; managers create and edit; owners update status of their own (trigger limits columns).
+create policy actions_read on public.actions for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy actions_insert on public.actions for insert to authenticated with check (public.can_manage(project_id));
+create policy actions_update on public.actions for update to authenticated
+  using (public.can_manage(project_id) or owner_id = auth.uid())
+  with check (project_id in (select public.my_project_ids()));
+create policy actions_delete on public.actions for delete to authenticated using (public.is_admin());
+
+create policy updates_read on public.action_updates for select to authenticated
+  using (exists (select 1 from public.actions a where a.id = action_id and a.project_id in (select public.my_project_ids())));
+create policy updates_insert on public.action_updates for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from public.actions a where a.id = action_id
+              and (public.can_manage(a.project_id) or a.owner_id = auth.uid())));
+
+create policy settings_read on public.settings for select to authenticated using (true);
+create policy settings_admin on public.settings for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy email_log_admin on public.email_log for select to authenticated using (public.is_admin());
+
+-- ───────────────────────── Grants ─────────────────────────
+-- Needed on newer Supabase projects, where tables created in SQL are not exposed automatically.
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+
+revoke execute on function public.admin_create_user(text,text,text,text,text,text) from public, anon;
+revoke execute on function public.admin_set_password(uuid,text) from public, anon;
+revoke execute on function public.admin_update_user(uuid,text,text,boolean,text,text) from public, anon;
+revoke execute on function public.update_my_prefs(text,text,boolean) from public, anon;
+grant execute on function public.admin_create_user(text,text,text,text,text,text) to authenticated;
+grant execute on function public.admin_set_password(uuid,text) to authenticated;
+grant execute on function public.admin_update_user(uuid,text,text,boolean,text,text) to authenticated;
+grant execute on function public.update_my_prefs(text,text,boolean) to authenticated;
+grant execute on function public.is_admin() to authenticated;
+grant execute on function public.my_project_ids() to authenticated;
+grant execute on function public.project_role(int) to authenticated;
+grant execute on function public.can_manage(int) to authenticated;
+grant execute on function public.meeting_project(uuid) to authenticated;
