@@ -211,7 +211,10 @@ async function loadMeeting(id) {
     q(sb.from('meeting_guests').select('*').eq('meeting_id', id).order('created_at')),
   ]);
   const series = m.series_id ? await q(sb.from('meeting_series').select('*').eq('id', m.series_id).maybeSingle()) : null;
-  return { m, agenda, attendance, decisions, raised, reviews, guests, series, project: projectById(m.project_id) };
+  // KPIs of the meeting day (for the minutes)
+  const kpis = agenda.some((x) => x.is_kpi) ? await loadKpis(m.project_id) : [];
+  const kpiValues = kpis.length ? await q(sb.from('kpi_values').select('*').in('kpi_id', kpis.map((k) => k.id)).eq('day', isoDate(new Date(m.starts_at)))) : [];
+  return { m, agenda, attendance, decisions, raised, reviews, guests, series, kpis, kpiValues, project: projectById(m.project_id) };
 }
 // Open actions to follow up: everything open in the project not raised in this meeting,
 // plus actions closed during this meeting (so they stay visible with their new status).

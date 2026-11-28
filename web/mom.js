@@ -18,6 +18,21 @@ export const hm = (iso, lang, tz) => {
   if (lang !== 'en') return `${p.hour}:${p.minute}`;
   return `${pad2(h % 12 || 12)}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`;
 };
+// KPI status — shared by the app (kpis.js), the minutes and the e-mail job.
+// higher-is-better: ≥ target good, ≥ warn watch, else off; lower-is-better: mirror. No target → 'none'.
+export function kpiStatus(k, v) {
+  if (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) || k.target === null || k.target === undefined) return 'none';
+  const x = Number(v), tg = Number(k.target), w = k.warn === null || k.warn === undefined ? null : Number(k.warn);
+  if (k.direction === 'lower') { if (x <= tg) return 'good'; if (w !== null && x <= w) return 'warn'; return 'bad'; }
+  if (x >= tg) return 'good'; if (w !== null && x >= w) return 'warn'; return 'bad';
+}
+export function kpiNum(k, v, lang = 'fr') {
+  if (v === null || v === undefined || v === '') return '—';
+  return `${Number(v).toLocaleString(lang === 'en' ? 'en-GB' : 'fr-FR', { minimumFractionDigits: k.decimals ?? 0, maximumFractionDigits: k.decimals ?? 0 })}${k.unit ? ` ${k.unit}` : ''}`;
+}
+// Words, not ≥ / ≤: the PDF's built-in font cannot draw those signs.
+export const kpiTarget = (k, lang) => (k.target === null || k.target === undefined ? '—' : `${k.direction === 'lower' ? 'max' : 'min'} ${kpiNum(k, k.target, lang)}`);
+export const KPI_FILL = { good: ['D1FAE5', '065F46'], warn: ['FEF3C7', '92400E'], bad: ['FFEDD5', '9A3412'] };
 export const fmtDur = (sec) => { const s = Math.max(0, Math.round(sec)), h = Math.floor(s / 3600); return `${h ? `${h}:` : ''}${pad2(Math.floor((s % 3600) / 60))}:${pad2(s % 60)}`; };
 const hex = (h) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 // Notes typed as lines (with or without "-", "•", "*") become bullets.
@@ -63,6 +78,11 @@ export function minutesModel(data, { people = {}, tz } = {}) {
     ],
     excused: byStatus('excused'), absent: byStatus('absent'),
     topics,
+    kpis: (data.kpis || []).map((k) => {
+      const v = (data.kpiValues || []).find((x) => x.kpi_id === k.id);
+      const st = kpiStatus(k, v?.value);
+      return { cells: [k.name, kpiNum(k, v?.value, lang), kpiTarget(k, lang), st === 'none' ? '' : tt(`kst_${st}`), v?.comment || ''], st };
+    }),
     actions: raised.map((a) => [`${a.ref} · ${a.description}${a.type === 'sap' ? ' (SAP)' : ''}`, a.owner_name || '—', a.due_date ? ddmmyyyy(a.due_date) : tt('tbd')]),
     next: { date: ddmmyyyy(m.next_meeting_at), time: clock(m.next_meeting_at, lang), location: m.next_location || '', objective: m.next_objective || '' },
     draft: m.status !== 'closed',
@@ -145,6 +165,12 @@ export function drawMinutesPdf(doc, M, logo) {
     tp.lines.forEach((l) => para(l, { bullet: true, indent: 6 }));
     y += 1;
   });
+  if (M.kpis.length) {
+    room(20); para(tt('kpiItem'), { bold: true });
+    grid([tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status'), tt('comment')], M.kpis.map((k) => k.cells),
+      { 0: { cellWidth: 52 }, 1: { cellWidth: 26, halign: 'right' }, 2: { cellWidth: 26, halign: 'right' }, 3: { cellWidth: 28, halign: 'center' }, 4: { cellWidth: CW - 132 } },
+      { didParseCell: (h) => { if (h.section === 'body' && h.column.index === 3) { const f = KPI_FILL[M.kpis[h.row.index].st]; if (f) { h.cell.styles.fillColor = hex(f[0]); h.cell.styles.textColor = hex(f[1]); h.cell.styles.fontStyle = 'bold'; } } } });
+  }
   y += 2;
 
   bar(tt('sec4'));

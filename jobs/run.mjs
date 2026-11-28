@@ -16,11 +16,11 @@ import { parseArgs } from 'node:util';
 import { jsPDF } from 'jspdf';
 import { applyPlugin } from 'jspdf-autotable';
 import { t } from '../web/i18n.js';
-import { minutesModel, drawMinutesPdf, dmy, hm } from '../web/mom.js';
+import { minutesModel, drawMinutesPdf, dmy, kpiStatus, kpiNum, kpiTarget } from '../web/mom.js';
 import { zonedParts, addDays, toMinutes, isoWeek } from './lib/time.mjs';
 import { emailEnabled, sendEmail } from './lib/email.mjs';
 import { loadMeetingData } from './lib/data.mjs';
-import { wrap, h2, p, list, table, kpis, button, esc, statusBadge } from './lib/mail.mjs';
+import { wrap, h2, p, list, table, kpis, button, esc, statusBadge, badge } from './lib/mail.mjs';
 
 applyPlugin(jsPDF);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +36,7 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) { console.log('E-mail job not s
 const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+const KST = { good: ['#D1FAE5', '#065F46'], warn: ['#FEF3C7', '#92400E'], bad: ['#FFEDD5', '#9A3412'] };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ───────── Context ─────────
@@ -77,7 +78,7 @@ async function logoDataUrl() {
   try { return `data:image/png;base64,${(await fs.readFile(path.join(HERE, '../web/brand/jesa-logo.png'))).toString('base64')}`; } catch { return null; }
 }
 async function minutesEmail(req) {
-  const data = await loadMeetingData(sb, req.meeting_id);
+  const data = await loadMeetingData(sb, req.meeting_id, TZ);
   const { m, project, series } = data;
   const M = minutesModel(data, { people, tz: TZ });
   const lang = M.lang, tt = M.tt;
@@ -97,6 +98,7 @@ async function minutesEmail(req) {
     table([], [[`<b>${esc(tt('momDate'))}</b>`, `${esc(M.info.date)} · ${esc(M.info.time)}`], [`<b>${esc(tt('momLocation'))}</b>`, esc(M.info.location || '—')],
       [`<b>${esc(tt('chair'))}</b>`, esc(people[m.chair_id]?.full_name || '—')], [`<b>${esc(tt('momPrepared'))}</b>`, esc(M.info.preparedBy)]], ['38%']),
     M.objective ? h2(tt('objectiveLbl')) + p(esc(M.objective)) : '',
+    M.kpis.length ? h2(tt('kpiItem')) + table([tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status')], M.kpis.map((k) => [esc(k.cells[0]), `<b>${esc(k.cells[1])}</b>`, esc(k.cells[2]), k.st === 'none' ? '' : badge(k.cells[3], KST[k.st])]), ['', '20%', '20%', '22%']) : '',
     h2(`${tt('decisions')} (${decisions.length})`), list(decisions),
     h2(`${tt('sec4').replace(/^\d+\.\s*/, '')} (${M.actions.length})`),
     M.actions.length ? table([tt('colAction'), tt('colOwner'), tt('colDue')], M.actions.map(([a, o, d]) => [esc(a), esc(o), esc(d)]), ['', '24%', '18%']) : p('—', true),
@@ -175,6 +177,20 @@ async function weekly() {
   const created = must(await sb.from('actions').select('id, project_id').gte('created_at', `${since}T00:00:00Z`));
   const meetings = must(await sb.from('meetings').select('id, project_id').eq('status', 'closed').gte('closed_at', `${since}T00:00:00Z`));
   const n = (arr, pid) => arr.filter((x) => x.project_id === pid).length;
+  // KPIs: latest value of the week, 7-day average, status of the latest value
+  const allKpis = must(await sb.from('project_kpis').select('*').eq('active', true).in('project_id', projects.map((x) => x.id)).order('position'));
+  const kv = allKpis.length ? must(await sb.from('kpi_values').select('*').in('kpi_id', allKpis.map((k) => k.id)).gte('day', since).lte('day', today).order('day')) : [];
+  const kpiBlock = !allKpis.length ? '' : h2(t('kpis', {}, lang)) + projects.filter((pr) => allKpis.some((k) => k.project_id === pr.id)).map((pr) => {
+    const rowsK = allKpis.filter((k) => k.project_id === pr.id).map((k) => {
+      const vs = kv.filter((v) => v.kpi_id === k.id && v.value !== null);
+      const last = vs[vs.length - 1];
+      const avg = vs.length ? vs.reduce((s2, v) => s2 + Number(v.value), 0) / vs.length : null;
+      const st = kpiStatus(k, last?.value);
+      return [esc(k.name), `<b>${esc(kpiNum(k, last?.value, lang))}</b>`, esc(kpiNum(k, avg, lang)), esc(kpiTarget(k, lang)), st === 'none' ? '' : badge(t(`kst_${st}`, {}, lang), KST[st])];
+    });
+    return `<p style="margin:12px 0 6px;font-weight:700;color:#253C8D;font-family:Inter,Arial,sans-serif;font-size:14px">${esc(pr.code)} · ${esc(pr.name)}</p>`
+      + table([t('kpis', {}, lang), t('mailKpiLast', {}, lang), t('mailKpiAvg', {}, lang), t('kpiTarget', {}, lang), t('status', {}, lang)], rowsK, ['', '16%', '16%', '16%', '20%']);
+  }).join('');
   const late = open.filter((a) => a.due_date && a.due_date < today).map((a) => ({ ...a, overdue: true, days_late: daysLate(a.due_date) }))
     .sort((a, b) => b.days_late - a.days_late);
   const body = [
@@ -183,6 +199,7 @@ async function weekly() {
     h2(t('projects', {}, lang)),
     table([t('project', {}, lang), t('openActions', {}, lang), t('overdue', {}, lang), t('mailClosed7', {}, lang), t('mailMeetings7', {}, lang), t('sapQueue', {}, lang)],
       projects.map((pr) => [`<b>${esc(pr.code)}</b><br><span style="color:#475569;font-size:12px">${esc(pr.name)}</span>`, n(open, pr.id), n(late, pr.id) ? `<b style="color:#9A3412">${n(late, pr.id)}</b>` : '0', n(closed, pr.id), n(meetings, pr.id), open.filter((a) => a.project_id === pr.id && a.type === 'sap' && a.sap_state === 'pending').length])),
+    kpiBlock,
     late.length ? h2(t('mailTopOverdue', { n: Math.min(late.length, 15) }, lang)) + table([t('ref', {}, lang), t('description', {}, lang), t('owner', {}, lang), t('due', {}, lang)],
       late.slice(0, 15).map((a) => [`<b style="white-space:nowrap">${esc(a.ref)}</b>`, esc(a.description), esc(a.owner_name || '—'), `${esc(dmy(a.due_date, TZ))}<br>${statusBadge(a, lang)}`]), ['14%', '', '22%', '20%']) : '',
     button(`${APP}#/actions?overdue=1`, t('mailOpenOverdue', {}, lang)),

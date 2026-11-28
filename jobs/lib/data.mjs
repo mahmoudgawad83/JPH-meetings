@@ -1,7 +1,8 @@
 // Meeting data for the minutes (same shape as loadMeeting + loadFollowup in web/meetings.js).
+import { zonedParts } from './time.mjs';
 const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
-export async function loadMeetingData(sb, id) {
+export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   const m = must(await sb.from('meetings').select('*').eq('id', id).single());
   const [agenda, attendance, decisions, raised, reviews, guests, project, series] = await Promise.all([
     sb.from('agenda_items').select('*').eq('meeting_id', id).order('position').then(must),
@@ -19,5 +20,9 @@ export async function loadMeetingData(sb, id) {
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);
   const followup = [...open, ...closedHere.filter((a) => a.meeting_id !== m.id)];
-  return { m, agenda, attendance, decisions, raised, reviews, guests, project, series, followup };
+  // KPIs of the meeting day (in the site's time zone)
+  const kpis = agenda.some((x) => x.is_kpi) ? must(await sb.from('project_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position')) : [];
+  const day = zonedParts(new Date(m.starts_at), tz).ymd;
+  const kpiValues = kpis.length ? must(await sb.from('kpi_values').select('*').in('kpi_id', kpis.map((k) => k.id)).eq('day', day)) : [];
+  return { m, agenda, attendance, decisions, raised, reviews, guests, project, series, followup, kpis, kpiValues };
 }

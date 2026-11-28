@@ -96,7 +96,7 @@ const T = {
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
   // KPIs
-  kpis: 'KPIs', kpisIntro: 'Daily key figures per project, filled in during the daily meeting.', kpiSetup: 'Define KPIs',
+  kpiValue: 'Value', mailKpiLast: 'Latest', mailKpiAvg: '7-day average', kpis: 'KPIs', kpisIntro: 'Daily key figures per project, filled in during the daily meeting.', kpiSetup: 'Define KPIs',
   kpiSetupHelp: 'Up to {n} active KPIs per project. Status: on target when the value reaches the target; "watch" up to the warning threshold; off target beyond it.',
   addKpi: 'Add KPI', kpiCount: '{n} / {max} active', noKpis: 'No KPIs defined for this project yet.', kpiNamePh: 'e.g. Availability, MTTR, PM compliance',
   kpiUnit: 'Unit', kpiBetter: 'Better when', kpiHigher: 'Higher', kpiLower: 'Lower', kpiTarget: 'Target', kpiWarn: 'Warning threshold',
@@ -197,7 +197,7 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
-  kpis: 'KPI', kpisIntro: 'Indicateurs quotidiens par projet, saisis pendant la réunion quotidienne.', kpiSetup: 'Définir les KPI',
+  kpiValue: 'Valeur', mailKpiLast: 'Dernière', mailKpiAvg: 'Moyenne 7 j', kpis: 'KPI', kpisIntro: 'Indicateurs quotidiens par projet, saisis pendant la réunion quotidienne.', kpiSetup: 'Définir les KPI',
   kpiSetupHelp: 'Jusqu’à {n} KPI actifs par projet. Statut : conforme quand la valeur atteint l’objectif ; « à surveiller » jusqu’au seuil d’alerte ; hors objectif au-delà.',
   addKpi: 'Ajouter un KPI', kpiCount: '{n} / {max} actifs', noKpis: 'Aucun KPI défini pour ce projet.', kpiNamePh: 'ex. Disponibilité, MTTR, Respect du préventif',
   kpiUnit: 'Unité', kpiBetter: 'Meilleur si', kpiHigher: 'Plus élevé', kpiLower: 'Plus bas', kpiTarget: 'Objectif', kpiWarn: 'Seuil d’alerte',

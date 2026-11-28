@@ -1,6 +1,7 @@
 // Daily KPIs: settings editor (≤ 20 per project), entry grid (meeting mode + KPI page),
 // KPI page with 30-day trend charts and Excel export, dashboard tiles.
 import { t, locale } from './i18n.js';
+import { kpiStatus } from './mom.js';
 import {
   sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead,
   canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate,
@@ -11,14 +12,8 @@ const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.js'
 // Chart colours (validated with the dataviz palette check, light surface).
 export const SERIES = { blue: '#257de0', orange: '#f47230', aqua: '#00b894', late: '#c2410c', target: '#64748B', grid: '#E2E8F0', text: '#475569' };
 
-// ───────── Status: on target / watch / off target ─────────
-// higher-is-better: ≥ target good; ≥ warn watch; else off. lower-is-better: mirror. No target → no status.
-export function kpiStatus(k, v) {
-  if (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) || k.target === null || k.target === undefined) return 'none';
-  const x = Number(v), tg = Number(k.target), w = k.warn === null || k.warn === undefined ? null : Number(k.warn);
-  if (k.direction === 'lower') { if (x <= tg) return 'good'; if (w !== null && x <= w) return 'warn'; return 'bad'; }
-  if (x >= tg) return 'good'; if (w !== null && x >= w) return 'warn'; return 'bad';
-}
+// ───────── Status: on target / watch / off target (rule shared with the minutes and e-mails, see mom.js) ─────────
+export { kpiStatus };
 const ST_ICON = { good: 'done', warn: 'late', bad: 'cancelled', none: 'open' };
 export const kpiBadge = (st) => (st === 'none' ? '' : `<span class="badge kst-${st}">${icon(ST_ICON[st])}${esc(t(`kst_${st}`))}</span>`);
 export function fmtKpi(k, v) {

@@ -1,7 +1,7 @@
 // Exports: action plan (Excel, CSV, PDF, Word) and meeting minutes (PDF, Word).
 // Libraries are loaded on demand from jsDelivr, only when someone exports.
 import { t, getLang } from './i18n.js';
-import { minutesModel, drawMinutesPdf, MOM_NAVY, MOM_GREY, MOM_LINE } from './mom.js';
+import { minutesModel, drawMinutesPdf, MOM_NAVY, MOM_GREY, MOM_LINE, KPI_FILL } from './mom.js';
 import {
   fmtDur, loadScript, saveBlob, fileStamp, slug, fmtDate, fmtDateLong, fmtTime, fmtDateTime, today, daysLate,
   statusLabel, prioLabel, personName, state,
@@ -265,6 +265,7 @@ async function minutesDocx(M, name) {
   const xw = pct([66, 17, 17]);
   const actRows = (M.actions.length ? M.actions : [['—', '', '']]).map((r) => new D.TableRow({ cantSplit: true, children: r.map((v, i) => cell(v, xw[i], { center: i > 0, borders: thin, size: 16 })) }));
   const nw = pct([17, 17, 12, 17, 12, 25]);
+  const kw = pct([30, 15, 15, 15, 25]);
   const children = [
     bar(tt('sec1')), P(M.objective || '—'),
     bar(tt('sec2')),
@@ -274,6 +275,10 @@ async function minutesDocx(M, name) {
     bar(tt('sec3')),
     new D.Paragraph({ shading: { type: D.ShadingType.CLEAR, color: 'auto', fill: MOM_GREY }, spacing: { after: 80 }, children: [run(` ${tt('summary')}`)] }),
     ...(M.topics.length ? M.topics.flatMap((tp) => [P(`${tp.title}${tp.timing ? `  (${tp.timing})` : ''}`, { bold: true }), ...tp.lines.map((l) => P(l, { bullet: true }))]) : [P('—')]),
+    ...(M.kpis.length ? [P(tt('kpiItem'), { bold: true }), table(kw, [
+      new D.TableRow({ tableHeader: true, children: [tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status'), tt('comment')].map((h, i) => cell(h, kw[i], { fill: MOM_GREY, borders: thin, size: 18 })) }),
+      ...M.kpis.map((k) => new D.TableRow({ cantSplit: true, children: k.cells.map((v, i) => { const f = i === 3 ? KPI_FILL[k.st] : null; return cell(v, kw[i], { borders: thin, center: i > 0 && i < 4, bold: !!f, fill: f ? f[0] : undefined, color: f ? f[1] : undefined }); }) })),
+    ])] : []),
     bar(tt('sec4')),
     table(xw, [new D.TableRow({ tableHeader: true, children: [tt('colAction'), tt('colOwner'), tt('colDue')].map((h, i) => cell(h, xw[i], { fill: MOM_GREY, borders: thin, size: 19, center: i > 0 })) }), ...actRows]),
     table(nw, [

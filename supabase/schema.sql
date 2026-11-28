@@ -751,5 +751,9 @@ begin
   end if;
 end $$;
 
+
+-- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
+grant select on all tables in schema public to service_role;
+
 -- Make the API (PostgREST) see new tables and columns right away.
 notify pgrst, 'reload schema';
