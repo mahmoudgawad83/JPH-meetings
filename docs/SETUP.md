@@ -15,11 +15,12 @@ All services below have free plans. Each step says **who** does it.
    - the **secret / service_role key** (SECRET — only goes into GitHub secrets, step 3)
 
 ## 2. E-mail: Brevo (admin, ~5 min)
-1. Sign up at <https://www.brevo.com> with a **new account** for meetings (free: 300 e-mails/day,
-   not shared with Housekeeping).
-2. **Senders, domains & dedicated IPs → Senders → Add a sender**: the meetings address; confirm
-   the verification e-mail.
-3. **SMTP & API → API keys → Generate a new API key** (keep it secret, step 3).
+1. Use the **existing Brevo account** (the one Housekeeping uses) — or a new one if you prefer.
+   The free plan's 300 e-mails/day are shared between the apps of one account (Meetings ≈ 60–100/day).
+2. **Senders, domains & dedicated IPs → Senders → Add a sender**: a "meetings" address (next to the
+   "cleaning" one); confirm the verification e-mail.
+3. **SMTP & API → API keys → Generate a new API key** named "jph-meetings" — a separate key from Housekeeping's,
+   so each app can be switched off on its own (keep it secret, step 3).
 
 ## 3. GitHub settings (admin, ~10 min)
 Repository → **Settings → Pages → Source: GitHub Actions** (done).
