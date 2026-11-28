@@ -23,5 +23,6 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ Timekeeper in meeting mode: per-item countdown, last-minute warning, overrun, expected end;
   actual time per item kept (reload / exit safe) and shown on the meeting page and in the minutes
 - ✅ Actions: list with filters kept in the link, action dialog with status, comment and history
+- ✅ Minutes in the JESA MOM template (objective, attendance with guests, discussion, action items, next meeting)
 - ✅ Exports: action plan as Excel, CSV, PDF, Word; minutes as PDF, Word (made in the browser)
 - ⏳ Next: e-mails (minutes, daily reminder, weekly summary), dashboard charts, SAP queue for planners

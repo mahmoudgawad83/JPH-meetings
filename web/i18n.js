@@ -95,6 +95,19 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  // MOM template + guests, objective, next meeting
+  momTitle: 'Meeting Minutes', momProject: 'Meeting / Project', momDate: 'Date (DD/MM/YYYY)', momTime: 'Time',
+  momPrepared: 'Minutes prepared by', momLocation: 'Location', sec1: '1. Meeting Objective', sec2: '2. Attendance',
+  sec3: '3. Discussion and Follow-up', sec4: '4. Action Items', colName: 'Name', colPosition: 'Position', colEmail: 'E-mail',
+  colPhone: 'Phone', summary: 'Meeting Summary', colAction: 'Action', colOwner: 'Owner', colDue: 'Due Date', tbd: 'TBD',
+  nextMeetingLbl: 'Next Meeting', objectiveLbl: 'Objective', submittedBy: 'Submitted by: {n}', decisionBullet: 'Decision: {t}',
+  objective: 'Meeting objective', noObjective: 'No objective yet (Edit).', preparedBy: 'Minutes prepared by', defaultObjective: 'Usual objective',
+  guests: 'Guests without a login', guestsIntro: 'E.g. client representatives. They appear in the attendance table of the minutes.',
+  addGuest: 'Add guest', company: 'Company / position', companyPh: 'e.g. OCP, JESA', companyHint: 'Shown in the attendance table of the minutes.',
+  phone: 'Phone', usualGuests: 'Usual guests without a login', guestsPh: 'EL HACHIMI Younes; OCP; younes@ocpgroup.ma; 06…',
+  guestsHint: 'One per line: Name; Company; e-mail; phone. Added to every new meeting of the series.',
+  nextMeeting: 'Next meeting', planNext: 'Create the next meeting', ownerText: 'Other owner (free text)',
+  ownerTextPh: 'e.g. JESA/OCP, Sossey/Bouhachmoud, VULMATEC', ownerTextHint: 'For shared owners or people without a login. Shown when no owner is chosen above.',
   linkedAction: 'New linked action', followOn: 'Follow-on to {r}:',
   // timekeeper
   itemElapsed: '{t} elapsed', timeLeft: '{t} left', timeLeftWarn: 'Last minute · {t} left', timeOver: '+{t} over time',
@@ -153,6 +166,18 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  momTitle: 'Compte rendu de réunion', momProject: 'Réunion / Projet', momDate: 'Date (JJ/MM/AAAA)', momTime: 'Heure',
+  momPrepared: 'Compte rendu préparé par', momLocation: 'Lieu', sec1: '1. Objectif de la réunion', sec2: '2. Participants',
+  sec3: '3. Discussion et suivi', sec4: '4. Actions', colName: 'Nom', colPosition: 'Fonction', colEmail: 'E-mail',
+  colPhone: 'Téléphone', summary: 'Synthèse de la réunion', colAction: 'Action', colOwner: 'Responsable', colDue: 'Échéance', tbd: 'À définir',
+  nextMeetingLbl: 'Prochaine réunion', objectiveLbl: 'Objectif', submittedBy: 'Soumis par : {n}', decisionBullet: 'Décision : {t}',
+  objective: 'Objectif de la réunion', noObjective: 'Pas encore d’objectif (Modifier).', preparedBy: 'Compte rendu préparé par', defaultObjective: 'Objectif habituel',
+  guests: 'Invités sans compte', guestsIntro: 'Ex. représentants du client. Ils figurent dans le tableau des participants du compte rendu.',
+  addGuest: 'Ajouter un invité', company: 'Société / fonction', companyPh: 'ex. OCP, JESA', companyHint: 'Affiché dans le tableau des participants du compte rendu.',
+  phone: 'Téléphone', usualGuests: 'Invités habituels sans compte', guestsPh: 'EL HACHIMI Younes; OCP; younes@ocpgroup.ma; 06…',
+  guestsHint: 'Un par ligne : Nom; Société; e-mail; téléphone. Ajoutés à chaque nouvelle réunion de la série.',
+  nextMeeting: 'Prochaine réunion', planNext: 'Créer la prochaine réunion', ownerText: 'Autre responsable (texte libre)',
+  ownerTextPh: 'ex. JESA/OCP, Sossey/Bouhachmoud, VULMATEC', ownerTextHint: 'Pour un responsable partagé ou sans compte. Affiché si aucun responsable n’est choisi ci-dessus.',
   linkedAction: 'Nouvelle action liée', followOn: 'Suite de {r} :',
   itemElapsed: '{t} écoulées', timeLeft: '{t} restantes', timeLeftWarn: 'Dernière minute · {t}', timeOver: '+{t} de dépassement',
   sayWarn: 'Plus qu’une minute pour {item}.', sayOver: 'Temps écoulé pour {item}.',

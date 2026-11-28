@@ -515,3 +515,103 @@ grant select on public.action_updates_view to authenticated;
 alter table public.agenda_items add column if not exists actual_seconds int not null default 0 check (actual_seconds >= 0);
 alter table public.meetings add column if not exists current_item_id uuid references public.agenda_items(id) on delete set null;
 alter table public.meetings add column if not exists current_item_since timestamptz;
+
+-- ───────────────────────── Build 4: JESA MOM template ─────────────────────────
+-- Meeting objective, who prepares the minutes, and the next meeting block.
+alter table public.meetings add column if not exists objective text not null default '';
+alter table public.meetings add column if not exists prepared_by uuid references public.profiles(id);
+alter table public.meetings add column if not exists next_meeting_at timestamptz;
+alter table public.meetings add column if not exists next_location text not null default '';
+alter table public.meetings add column if not exists next_objective text not null default '';
+alter table public.meeting_series add column if not exists default_objective text not null default '';
+alter table public.meeting_series add column if not exists default_guests jsonb not null default '[]'::jsonb; -- [{name, company, email, phone}]
+
+-- Company / position and phone for the attendance table.
+alter table public.profiles add column if not exists company text not null default 'JESA';
+alter table public.profiles add column if not exists phone text not null default '';
+
+-- Attendees without a login (e.g. OCP), listed in the minutes.
+create table if not exists public.meeting_guests (
+  id uuid primary key default gen_random_uuid(),
+  meeting_id uuid not null references public.meetings(id) on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  company text not null default '',
+  email text not null default '',
+  phone text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists meeting_guests_meeting on public.meeting_guests (meeting_id);
+alter table public.meeting_guests enable row level security;
+drop policy if exists guests_read on public.meeting_guests;
+drop policy if exists guests_write on public.meeting_guests;
+create policy guests_read on public.meeting_guests for select to authenticated using (public.meeting_project(meeting_id) in (select public.my_project_ids()));
+create policy guests_write on public.meeting_guests for all to authenticated using (public.can_manage(public.meeting_project(meeting_id))) with check (public.can_manage(public.meeting_project(meeting_id)));
+grant select, insert, update, delete on public.meeting_guests to authenticated;
+grant all on public.meeting_guests to service_role;
+
+-- Free-text owner for owners without a login or shared owners ("JESA/OCP", "Sossey/Bouhachmoud").
+alter table public.actions add column if not exists owner_text text not null default '';
+
+-- Owners who do not manage the project may still only change status (owner_text included in the check).
+create or replace function public.actions_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_code text; v_no int;
+begin
+  if tg_op = 'INSERT' then
+    update projects set next_action_no = next_action_no + 1 where id = new.project_id
+      returning code, next_action_no into v_code, v_no;
+    new.number := v_no;
+    new.ref := v_code || '-' || lpad(v_no::text, 4, '0');
+    if new.type = 'sap' and new.sap_state is null then new.sap_state := 'pending'; end if;
+  else
+    new.id := old.id; new.project_id := old.project_id; new.number := old.number; new.ref := old.ref;
+    new.created_by := old.created_by; new.created_at := old.created_at;
+    if not public.can_manage(old.project_id) and auth.uid() is not null then
+      if old.owner_id is distinct from auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+      if (new.description, new.owner_id, new.owner_text, new.due_date, new.priority, new.type, new.equipment,
+          new.sap_object, new.sap_notif_type, new.sap_priority, new.sap_short_text, new.sap_long_text,
+          new.sap_state, new.sap_number)
+         is distinct from
+         (old.description, old.owner_id, old.owner_text, old.due_date, old.priority, old.type, old.equipment,
+          old.sap_object, old.sap_notif_type, old.sap_priority, old.sap_short_text, old.sap_long_text,
+          old.sap_state, old.sap_number) then
+        raise exception 'OWNER_STATUS_ONLY';
+      end if;
+    end if;
+    if new.type = 'sap' and new.sap_state is null then new.sap_state := 'pending'; end if;
+    if new.type = 'internal' then new.sap_state := null; end if;
+  end if;
+  new.updated_at := now();
+  if new.status in ('done','cancelled') and (tg_op = 'INSERT' or old.status not in ('done','cancelled')) then
+    new.closed_at := now();
+  elsif new.status in ('open','in_progress') then
+    new.closed_at := null; new.closed_meeting_id := null;
+  end if;
+  return new;
+end $$;
+
+-- owner_name shows the user, else the free-text owner (view rebuilt because actions has a new column).
+drop view if exists public.actions_view;
+create view public.actions_view with (security_invoker = true) as
+  select a.*,
+    p.code as project_code, p.name as project_name,
+    coalesce(o.full_name, nullif(a.owner_text, '')) as owner_name,
+    m.title as meeting_title, m.starts_at as meeting_date,
+    (a.status in ('open','in_progress') and a.due_date is not null
+       and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
+  from public.actions a
+  join public.projects p on p.id = a.project_id
+  left join public.profiles o on o.id = a.owner_id
+  left join public.meetings m on m.id = a.meeting_id;
+grant select on public.actions_view to authenticated;
+grant select on public.actions_view to service_role;
+
+-- Admin: company / position and phone of a user (shown in the minutes' attendance table).
+create or replace function public.admin_set_contact(p_user uuid, p_company text, p_phone text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() and p_user <> auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+  update public.profiles set company = trim(coalesce(p_company, '')), phone = trim(coalesce(p_phone, '')) where id = p_user;
+end $$;
+revoke execute on function public.admin_set_contact(uuid,text,text) from public, anon;
+grant execute on function public.admin_set_contact(uuid,text,text) to authenticated;

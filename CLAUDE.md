@@ -41,3 +41,8 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
 - Timekeeper: `agenda_items.actual_seconds` holds banked time; `meetings.current_item_id` / `current_item_since`
   hold the running item (null since = paused). Time is banked when changing item, on Exit (any navigation
   away from `#/run/…`) and on close. Countdown warns in the last minute (or last 25 % for short items).
+- Minutes follow the JESA "Meeting Minutes" template (MOM_Monthly_Meeting_JPH_B78): header + info block on every
+  page, navy numbered section bars (document only; the app UI stays light), attendance (users with company/phone +
+  `meeting_guests` without login), discussion per agenda item as bullets (notes lines, follow-up outcomes, decisions),
+  action items (owner = user or `actions.owner_text`, due "TBD" when empty), next meeting block, "Submitted by"
+  footer. Labels use the series' minutes language.

@@ -204,122 +204,231 @@ async function actionsDocx(rows, title, meta) {
   await saveDocx(D, [{ properties: { page: { size: { orientation: D.PageOrientation.LANDSCAPE }, margin: { top: 720, bottom: 720, left: 720, right: 720 } } }, children: [...(await docxHeader(D, title, meta)), table] }], title);
 }
 
-// ───────── Minutes ─────────
-// data: { m, agenda, attendance, decisions, raised, reviews, project, followup }
+// ───────── Minutes (JESA "Meeting Minutes" template) ─────────
+// Layout follows the JPH MOM template: header + info block on every page, numbered navy section bars,
+// attendance table, discussion by topic with bullets, action items, next meeting, "Submitted by" footer.
+// Labels use the series' minutes language (falls back to the user's language).
+const MOM_NAVY = '1F4E79', MOM_GREY = 'E7E7E7', MOM_LINE = '8C8C8C';
+const pad2 = (n) => String(n).padStart(2, '0');
+const ddmmyyyy = (iso) => { if (!iso) return ''; const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso); return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const clock = (iso, lang) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (lang !== 'en') return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const h = d.getHours() % 12 || 12;
+  return `${pad2(h)}:${pad2(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+};
+// Notes typed as lines (with or without "-", "•", "*") become bullets.
+const bullets = (txt) => String(txt || '').split('\n').map((l) => l.replace(/^\s*[-•*–]\s*/, '').trim()).filter(Boolean);
+
 function minutesModel(data) {
-  const { m, agenda, attendance, decisions, raised, reviews, followup, project } = data;
+  const { m, agenda, attendance, decisions, raised, reviews, followup, project, guests = [], series } = data;
+  const lang = series?.language || getLang();
+  const tt = (k, v) => t(k, v, lang);
+  const person = (id) => state.people[id] || {};
+  const present = attendance.filter((a) => a.status === 'present').map((a) => person(a.user_id));
   const byStatus = (s) => attendance.filter((a) => a.status === s).map((a) => personName(a.user_id));
-  const reviewedIds = new Set(reviews.map((r) => r.action_id));
   const lastReview = (id) => [...reviews].reverse().find((r) => r.action_id === id);
-  const fu = followup.filter((a) => reviewedIds.has(a.id)).map((a) => {
+  const reviewed = followup.filter((a) => reviews.some((r) => r.action_id === a.id));
+  const outcome = (a) => {
     const r = lastReview(a.id);
-    return { a, outcome: statusLabel(a.status) + (r?.new_due && r.new_due !== r.old_due ? ` · ${t('newDue')} ${fmtDate(r.new_due)}` : ''), comment: r?.comment || '' };
-  });
+    let o = tt(`st_${a.status}`);
+    if (r?.new_due && r.new_due !== r.old_due) o += ` · ${tt('newDue')} ${ddmmyyyy(r.new_due)}`;
+    if (r?.comment) o += ` · ${r.comment}`;
+    return o;
+  };
+  // Discussion: one block per agenda item that has something to report.
+  const topics = agenda.map((it) => {
+    const lines = [...bullets(it.notes)];
+    if (it.is_followup) reviewed.forEach((a) => lines.push(`${a.ref} – ${a.description}: ${outcome(a)}`));
+    decisions.filter((d) => d.agenda_item_id === it.id).forEach((d) => lines.push(tt('decisionBullet', { t: d.text })));
+    return { title: it.title, timing: it.actual_seconds ? (it.duration_min ? tt('plannedActual', { p: it.duration_min, a: fmtDur(it.actual_seconds) }) : tt('actualShort', { t: fmtDur(it.actual_seconds) })) : '', lines };
+  }).filter((x) => x.lines.length);
+  const loose = decisions.filter((d) => !d.agenda_item_id).map((d) => tt('decisionBullet', { t: d.text }));
+  if (m.notes || loose.length) topics.push({ title: tt('generalNotes'), timing: '', lines: [...bullets(m.notes), ...loose] });
+  const preparedBy = personName(m.prepared_by || m.chair_id);
   return {
+    lang, tt,
     title: m.title,
-    sub: [`${project?.code || ''} · ${project?.name || ''}`, `${fmtDateLong(m.starts_at)} · ${fmtTime(m.starts_at)}${m.location ? ` · ${m.location}` : ''}`,
-      `${t('chair')}: ${personName(m.chair_id)} · ${t(`mtg_${m.status}`)}${m.status !== 'closed' ? ` (${t('draft')})` : ''}`],
-    present: byStatus('present'), absent: byStatus('absent'), excused: byStatus('excused'),
-    agenda, decisions, raised, fu, notes: m.notes,
-    itemTitle: (id) => agenda.find((x) => x.id === id)?.title || '',
-    timing: (it) => {
-      if (!it.actual_seconds) return it.duration_min ? ` (${it.duration_min} min)` : '';
-      return ` (${it.duration_min ? t('plannedActual', { p: it.duration_min, a: fmtDur(it.actual_seconds) }) : t('actualShort', { t: fmtDur(it.actual_seconds) })})`;
-    },
+    info: { project: [m.title, project?.name].filter(Boolean).join(' — '), date: ddmmyyyy(m.starts_at), time: clock(m.starts_at, lang), preparedBy, location: m.location || '' },
+    objective: m.objective || '',
+    attendees: [
+      ...present.map((p) => [p.full_name || p.username || '', p.company || '', p.email || '', p.phone || '']),
+      ...guests.map((g) => [g.name, g.company, g.email, g.phone]),
+    ],
+    excused: byStatus('excused'), absent: byStatus('absent'),
+    topics,
+    actions: raised.map((a) => [`${a.ref} · ${a.description}${a.type === 'sap' ? ' (SAP)' : ''}`, a.owner_name || '—', a.due_date ? ddmmyyyy(a.due_date) : tt('tbd')]),
+    next: { date: ddmmyyyy(m.next_meeting_at), time: clock(m.next_meeting_at, lang), location: m.next_location || '', objective: m.next_objective || '' },
+    draft: m.status !== 'closed',
   };
 }
 
 export async function exportMinutes(data, fmt) {
   const M = minutesModel(data);
-  const name = `${t('minutes')} ${M.title} ${data.m.starts_at.slice(0, 10)}`;
+  const name = `MOM ${M.title} ${data.m.starts_at.slice(0, 10)}`;
   if (fmt === 'docx') return minutesDocx(M, name);
   return minutesPdf(M, name);
 }
 
 async function minutesPdf(M, name) {
+  const { tt } = M;
   const doc = await newPdf('portrait');
-  let y = await pdfHeader(doc, `${t('minutes')} — ${M.title}`, M.sub);
-  const W = doc.internal.pageSize.getWidth();
-  const h2 = (txt) => {
-    if (y > 260) { doc.addPage(); y = 16; }
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...hex(NAVY)); doc.text(txt, 12, y + 4);
-    doc.setDrawColor(...hex(BORDER)); doc.line(12, y + 6, W - 12, y + 6); y += 9;
-  };
-  const para = (txt, opts = {}) => {
-    doc.setFont('helvetica', opts.bold ? 'bold' : 'normal'); doc.setFontSize(opts.size || 9.5); doc.setTextColor(30, 41, 59);
-    const lines = doc.splitTextToSize(txt, W - 24 - (opts.indent || 0));
-    if (y + lines.length * 4.5 > 285) { doc.addPage(); y = 16; }
-    doc.text(lines, 12 + (opts.indent || 0), y + 3.5); y += lines.length * 4.5 + 1;
-  };
-  const after = () => { y = doc.lastAutoTable.finalY + 6; };
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const X = 15, CW = W - 30, TOP = 58, BOTTOM = 20;
+  const logo = await logoDataUrl();
+  const dark = [30, 30, 30];
 
-  h2(t('attendance'));
-  para(`${t('att_present')} (${M.present.length}): ${M.present.join(', ') || '—'}`);
-  if (M.excused.length) para(`${t('att_excused')} (${M.excused.length}): ${M.excused.join(', ')}`);
-  if (M.absent.length) para(`${t('att_absent')} (${M.absent.length}): ${M.absent.join(', ')}`);
-  y += 2;
+  // Header + info block, drawn on every page at the end.
+  function header() {
+    if (logo) doc.addImage(logo, 'PNG', X, 9, 34, 8);
+    doc.setTextColor(...dark); doc.setFont('helvetica', 'normal'); doc.setFontSize(14);
+    doc.text(M.title, W / 2 + 18, 13, { align: 'center', maxWidth: 120 });
+    doc.setFont('helvetica', 'bold'); doc.text(`${tt('momTitle')}${M.draft ? ` (${tt('draft')})` : ''}`, W / 2 + 18, 20, { align: 'center' });
+    doc.setDrawColor(...dark); doc.setLineWidth(0.4); doc.line(X + 5, 24, W - X - 5, 24);
+    doc.autoTable({
+      startY: 27, margin: { left: X, right: X }, theme: 'grid', tableWidth: CW,
+      styles: { font: 'helvetica', fontStyle: 'italic', fontSize: 8.5, cellPadding: 1.4, lineColor: [0, 0, 0], lineWidth: 0.25, textColor: dark, valign: 'top' },
+      columnStyles: { 0: { cellWidth: 70, fillColor: hex(MOM_GREY) }, 1: { cellWidth: 25 }, 2: { cellWidth: 35, fillColor: hex(MOM_GREY) }, 3: { cellWidth: CW - 130 } },
+      body: [
+        [tt('momProject'), { content: M.info.project, colSpan: 3, styles: { halign: 'center' } }],
+        [tt('momDate'), M.info.date, tt('momTime'), M.info.time],
+        [tt('momPrepared'), M.info.preparedBy, tt('momLocation'), M.info.location],
+      ],
+    });
+  }
+  function footer(i, n) {
+    doc.setDrawColor(...dark); doc.setLineWidth(0.3); doc.line(X + 5, H - 13, W - X - 5, H - 13);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 120);
+    doc.text(tt('submittedBy', { n: M.info.preparedBy || '—' }), X + 6, H - 9);
+    doc.text(`${i} / ${n}`, W - X - 6, H - 9, { align: 'right' });
+  }
+  let y = TOP;
+  const room = (h) => { if (y + h > H - BOTTOM) { doc.addPage(); y = TOP; } };
+  const bar = (txt) => {
+    room(16);
+    doc.setFillColor(...hex(MOM_NAVY)); doc.rect(X, y, CW, 7.5, 'F');
+    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.text(txt, X + 2.5, y + 5.4);
+    y += 9.5;
+  };
+  const para = (txt, { bold = false, size = 9.5, indent = 0, bullet = false } = {}) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor(...dark);
+    const lines = doc.splitTextToSize(txt, CW - 5 - indent - (bullet ? 6 : 0));
+    room(lines.length * 4.4 + 1.5);
+    if (bullet) doc.text('•', X + 2.5 + indent, y + 3.4);
+    doc.text(lines, X + 2.5 + indent + (bullet ? 6 : 0), y + 3.4);
+    y += lines.length * 4.4 + 1.5;
+  };
+  const grid = (head, body, columnStyles, extra = {}) => {
+    doc.autoTable({
+      startY: y, margin: { left: X, right: X, top: TOP, bottom: BOTTOM }, tableWidth: CW, theme: 'grid',
+      head: head ? [head] : undefined, body,
+      styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.6, lineColor: hex(MOM_LINE), lineWidth: 0.15, textColor: dark, valign: 'middle' },
+      headStyles: { fillColor: hex(MOM_GREY), textColor: dark, fontStyle: 'italic', fontSize: 9.5 },
+      columnStyles, ...extra,
+    });
+    y = doc.lastAutoTable.finalY + 4;
+  };
 
-  h2(t('agenda'));
-  M.agenda.forEach((it, i) => {
-    para(`${i + 1}. ${it.title}${M.timing(it)}`, { bold: true });
-    if (it.notes) para(it.notes, { indent: 5 });
+  bar(tt('sec1'));
+  para(M.objective || '—'); y += 2;
+
+  bar(tt('sec2'));
+  grid([tt('colName'), tt('colPosition'), tt('colEmail'), tt('colPhone')], M.attendees.length ? M.attendees : [['—', '', '', '']],
+    { 0: { cellWidth: 60 }, 1: { cellWidth: 28, halign: 'center' }, 2: { cellWidth: 62 }, 3: { cellWidth: CW - 150 } });
+  if (M.excused.length) para(`${tt('att_excused')}: ${M.excused.join(', ')}`, { size: 8.5 });
+  if (M.absent.length) para(`${tt('att_absent')}: ${M.absent.join(', ')}`, { size: 8.5 });
+
+  bar(tt('sec3'));
+  doc.setFillColor(...hex(MOM_GREY)); room(8); doc.rect(X, y, CW, 6, 'F');
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...dark); doc.text(tt('summary'), X + 2.5, y + 4.2); y += 8;
+  if (!M.topics.length) para('—');
+  M.topics.forEach((tp) => {
+    room(14);
+    para(`${tp.title}${tp.timing ? `  (${tp.timing})` : ''}`, { bold: true });
+    tp.lines.forEach((l) => para(l, { bullet: true, indent: 6 }));
+    y += 1;
   });
-  if (M.notes) { y += 1; para(M.notes); }
   y += 2;
 
-  h2(`${t('decisions')} (${M.decisions.length})`);
-  if (M.decisions.length) M.decisions.forEach((d, i) => para(`${i + 1}. ${d.text}${d.agenda_item_id ? `  [${M.itemTitle(d.agenda_item_id)}]` : ''}`));
-  else para('—');
-  y += 2;
+  bar(tt('sec4'));
+  grid([tt('colAction'), tt('colOwner'), tt('colDue')], M.actions.length ? M.actions : [['—', '', '']],
+    { 0: { cellWidth: CW - 60 }, 1: { cellWidth: 32, halign: 'center' }, 2: { cellWidth: 28, halign: 'center' } }, { styles: { font: 'helvetica', fontSize: 8, cellPadding: 1.4, lineColor: hex(MOM_LINE), lineWidth: 0.15, textColor: dark, valign: 'middle' } });
+  y -= 3;
+  room(16);
+  grid(null, [
+    [{ content: tt('nextMeetingLbl'), styles: { fillColor: hex(MOM_GREY) } }, M.next.date, { content: tt('momTime'), styles: { fillColor: hex(MOM_GREY) } }, M.next.time, { content: tt('momLocation'), styles: { fillColor: hex(MOM_GREY) } }, M.next.location],
+    [{ content: tt('objectiveLbl'), styles: { fontStyle: 'bold', fillColor: hex(MOM_GREY) } }, { content: M.next.objective, colSpan: 5 }],
+  ], { 0: { cellWidth: 30 }, 1: { cellWidth: 30 }, 2: { cellWidth: 22 }, 3: { cellWidth: 30 }, 4: { cellWidth: 22 }, 5: { cellWidth: CW - 134 } }, { styles: { font: 'helvetica', fontSize: 9, cellPadding: 1.8, lineColor: [0, 0, 0], lineWidth: 0.25, textColor: dark } });
 
-  h2(`${t('actionsRaised')} (${M.raised.length})`);
-  if (M.raised.length) {
-    doc.autoTable({ ...tableStyles, startY: y, head: [[t('ref'), t('description'), t('owner'), t('due'), t('priority')]],
-      body: M.raised.map((a) => [a.ref, `${a.description}${a.equipment ? `\n${a.equipment}` : ''}${a.type === 'sap' ? '\nSAP' : ''}`, a.owner_name || '—', fmtDate(a.due_date), prioLabel(a.priority)]),
-      columnStyles: { 0: { cellWidth: 22, fontStyle: 'bold' }, 2: { cellWidth: 34 }, 3: { cellWidth: 22 }, 4: { cellWidth: 20 } } });
-    after();
-  } else para('—');
-
-  h2(`${t('followupDone')} (${M.fu.length})`);
-  if (M.fu.length) {
-    doc.autoTable({ ...tableStyles, startY: y, head: [[t('ref'), t('description'), t('owner'), t('outcome'), t('comment')]],
-      body: M.fu.map(({ a, outcome, comment }) => [a.ref, a.description, a.owner_name || '—', outcome, comment]),
-      columnStyles: { 0: { cellWidth: 22, fontStyle: 'bold' }, 2: { cellWidth: 30 }, 3: { cellWidth: 34 }, 4: { cellWidth: 40 } },
-      didParseCell: (h) => { if (h.section === 'body' && h.column.index === 3) { const f = ST_FILL[M.fu[h.row.index].a.status]; h.cell.styles.fillColor = hex(f[0]); h.cell.styles.textColor = hex(f[1]); h.cell.styles.fontStyle = 'bold'; } } });
-    after();
-  } else para('—');
-
-  pdfFooter(doc, `${t('appName')} · ${t('minutes')} · ${M.title}`);
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); header(); footer(i, n); }
   doc.save(`${baseName(name)}.pdf`);
 }
 
 async function minutesDocx(M, name) {
+  const { tt } = M;
   const D = await docxLib();
-  const P = (text, o = {}) => new D.Paragraph({ spacing: { after: 60 }, indent: o.indent ? { left: 360 } : undefined, children: [new D.TextRun({ text, bold: o.bold, size: o.size || 20, color: o.color, font: 'Calibri' })] });
-  const H = (text) => new D.Paragraph({ spacing: { before: 240, after: 100 }, border: { bottom: { color: BORDER, style: D.BorderStyle.SINGLE, size: 6, space: 2 } }, children: [new D.TextRun({ text, bold: true, size: 24, color: NAVY, font: 'Calibri' })] });
-  const usable = 11906 - 1800; // A4 portrait width minus margins, in twips
-  const tbl = (head, body, widths, fillCol) => new D.Table({ width: { size: usable, type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED, columnWidths: widths.map((w) => Math.round((w / 100) * usable)), rows: [
-    new D.TableRow({ tableHeader: true, children: head.map((h, i) => docxCell(D, h, { bold: true, fill: NAVY, color: 'FFFFFF', width: widths[i] })) }),
-    ...body.map((r, ri) => new D.TableRow({ cantSplit: true, children: r.map((v, i) => { const f = fillCol && fillCol(ri, i); return docxCell(D, v, { width: widths[i], bold: i === 0 || !!f, fill: f ? f[0] : ri % 2 ? STRIPE : undefined, color: f ? f[1] : undefined }); }) })),
+  const usable = 11906 - 2 * 850; // A4 portrait minus margins (twips)
+  const run = (text, o = {}) => new D.TextRun({ text, bold: o.bold, italics: o.italics, size: o.size || 19, color: o.color || '1E1E1E', font: 'Arial' });
+  const P = (text, o = {}) => new D.Paragraph({ spacing: { after: 60 }, indent: o.indent ? { left: o.indent } : undefined, bullet: o.bullet ? { level: 0 } : undefined, children: [run(text, o)] });
+  const thin = { style: D.BorderStyle.SINGLE, size: 4, color: MOM_LINE };
+  const black = { style: D.BorderStyle.SINGLE, size: 6, color: '000000' };
+  const cell = (text, w, o = {}) => new D.TableCell({
+    width: { size: w, type: D.WidthType.DXA }, columnSpan: o.span,
+    shading: o.fill ? { type: D.ShadingType.CLEAR, color: 'auto', fill: o.fill } : undefined,
+    margins: { top: 50, bottom: 50, left: 80, right: 80 },
+    borders: o.borders ? { top: o.borders, bottom: o.borders, left: o.borders, right: o.borders } : undefined,
+    children: String(text ?? '').split('\n').map((l) => new D.Paragraph({ alignment: o.center ? D.AlignmentType.CENTER : undefined, children: [run(l, { italics: o.italics, bold: o.bold, size: o.size || 17 })] })),
+  });
+  const table = (widths, rows) => new D.Table({ width: { size: usable, type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED, columnWidths: widths, rows });
+  const pct = (arr) => arr.map((p) => Math.round((p / 100) * usable));
+  const bar = (text) => new D.Paragraph({ spacing: { before: 200, after: 100 }, shading: { type: D.ShadingType.CLEAR, color: 'auto', fill: MOM_NAVY }, children: [run(` ${text}`, { bold: true, size: 25, color: 'FFFFFF' })] });
+
+  // Header (repeated by Word on every page): logo, title, info block
+  const logo = await logoBytes();
+  const iw = pct([40, 14, 19, 27]);
+  const info = table(iw, [
+    new D.TableRow({ children: [cell(tt('momProject'), iw[0], { fill: MOM_GREY, italics: true, borders: black }), cell(M.info.project, iw[1] + iw[2] + iw[3], { span: 3, center: true, italics: true, borders: black })] }),
+    new D.TableRow({ children: [cell(tt('momDate'), iw[0], { fill: MOM_GREY, italics: true, borders: black }), cell(M.info.date, iw[1], { italics: true, borders: black }), cell(tt('momTime'), iw[2], { fill: MOM_GREY, italics: true, borders: black }), cell(M.info.time, iw[3], { italics: true, borders: black })] }),
+    new D.TableRow({ children: [cell(tt('momPrepared'), iw[0], { fill: MOM_GREY, italics: true, borders: black }), cell(M.info.preparedBy, iw[1], { italics: true, borders: black }), cell(tt('momLocation'), iw[2], { fill: MOM_GREY, italics: true, borders: black }), cell(M.info.location, iw[3], { italics: true, borders: black })] }),
+  ]);
+  const header = new D.Header({ children: [
+    new D.Table({ width: { size: usable, type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED, columnWidths: pct([30, 70]), borders: D.TableBorders.NONE, rows: [new D.TableRow({ children: [
+      new D.TableCell({ width: { size: pct([30])[0], type: D.WidthType.DXA }, borders: D.TableBorders.NONE, children: [logo ? new D.Paragraph({ children: [new D.ImageRun({ data: logo, transformation: { width: 130, height: 30 } })] }) : P('JESA', { bold: true, color: '253C8D', size: 32 })] }),
+      new D.TableCell({ width: { size: pct([70])[0], type: D.WidthType.DXA }, borders: D.TableBorders.NONE, children: [
+        new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: [run(M.title, { size: 28 })] }),
+        new D.Paragraph({ alignment: D.AlignmentType.CENTER, border: { bottom: { style: D.BorderStyle.SINGLE, size: 8, color: '000000', space: 4 } }, children: [run(`${tt('momTitle')}${M.draft ? ` (${tt('draft')})` : ''}`, { bold: true, size: 28 })] }),
+      ] }),
+    ] })] }),
+    new D.Paragraph({ text: '' }),
+    info,
   ] });
+  const footer = new D.Footer({ children: [new D.Paragraph({
+    border: { top: { style: D.BorderStyle.SINGLE, size: 6, color: '000000', space: 4 } }, tabStops: [{ type: D.TabStopType.RIGHT, position: usable }],
+    children: [run(tt('submittedBy', { n: M.info.preparedBy || '—' }), { size: 16, color: '777777' }), new D.TextRun({ children: ['\t', D.PageNumber.CURRENT, ' / ', D.PageNumber.TOTAL_PAGES], size: 16, color: '777777', font: 'Arial' })],
+  })] });
+
+  const aw = pct([33, 15, 35, 17]);
+  const attRows = (M.attendees.length ? M.attendees : [['—', '', '', '']]).map((r) => new D.TableRow({ cantSplit: true, children: r.map((v, i) => cell(v, aw[i], { center: i === 1, borders: thin })) }));
+  const xw = pct([66, 17, 17]);
+  const actRows = (M.actions.length ? M.actions : [['—', '', '']]).map((r) => new D.TableRow({ cantSplit: true, children: r.map((v, i) => cell(v, xw[i], { center: i > 0, borders: thin, size: 16 })) }));
+  const nw = pct([17, 17, 12, 17, 12, 25]);
   const children = [
-    ...(await docxHeader(D, `${t('minutes')} — ${M.title}`, M.sub)),
-    H(t('attendance')),
-    P(`${t('att_present')} (${M.present.length}): ${M.present.join(', ') || '—'}`),
-    ...(M.excused.length ? [P(`${t('att_excused')} (${M.excused.length}): ${M.excused.join(', ')}`)] : []),
-    ...(M.absent.length ? [P(`${t('att_absent')} (${M.absent.length}): ${M.absent.join(', ')}`)] : []),
-    H(t('agenda')),
-    ...M.agenda.flatMap((it, i) => [P(`${i + 1}. ${it.title}${M.timing(it)}`, { bold: true }), ...(it.notes ? it.notes.split('\n').map((l) => P(l, { indent: true })) : [])]),
-    ...(M.notes ? [P(M.notes)] : []),
-    H(`${t('decisions')} (${M.decisions.length})`),
-    ...(M.decisions.length ? M.decisions.map((d, i) => P(`${i + 1}. ${d.text}`)) : [P('—')]),
-    H(`${t('actionsRaised')} (${M.raised.length})`),
-    M.raised.length ? tbl([t('ref'), t('description'), t('owner'), t('due'), t('priority')],
-      M.raised.map((a) => [a.ref, `${a.description}${a.equipment ? `\n${a.equipment}` : ''}`, a.owner_name || '—', fmtDate(a.due_date), prioLabel(a.priority)]), [12, 48, 18, 12, 10]) : P('—'),
-    H(`${t('followupDone')} (${M.fu.length})`),
-    M.fu.length ? tbl([t('ref'), t('description'), t('owner'), t('outcome'), t('comment')],
-      M.fu.map(({ a, outcome, comment }) => [a.ref, a.description, a.owner_name || '—', outcome, comment]), [12, 36, 16, 16, 20],
-      (ri, ci) => (ci === 3 ? ST_FILL[M.fu[ri].a.status] : null)) : P('—'),
+    bar(tt('sec1')), P(M.objective || '—'),
+    bar(tt('sec2')),
+    table(aw, [new D.TableRow({ tableHeader: true, children: [tt('colName'), tt('colPosition'), tt('colEmail'), tt('colPhone')].map((h, i) => cell(h, aw[i], { fill: MOM_GREY, italics: true, borders: thin, size: 19, center: i === 1 })) }), ...attRows]),
+    ...(M.excused.length ? [P(`${tt('att_excused')}: ${M.excused.join(', ')}`, { size: 17 })] : []),
+    ...(M.absent.length ? [P(`${tt('att_absent')}: ${M.absent.join(', ')}`, { size: 17 })] : []),
+    bar(tt('sec3')),
+    new D.Paragraph({ shading: { type: D.ShadingType.CLEAR, color: 'auto', fill: MOM_GREY }, spacing: { after: 80 }, children: [run(` ${tt('summary')}`)] }),
+    ...(M.topics.length ? M.topics.flatMap((tp) => [P(`${tp.title}${tp.timing ? `  (${tp.timing})` : ''}`, { bold: true }), ...tp.lines.map((l) => P(l, { bullet: true }))]) : [P('—')]),
+    bar(tt('sec4')),
+    table(xw, [new D.TableRow({ tableHeader: true, children: [tt('colAction'), tt('colOwner'), tt('colDue')].map((h, i) => cell(h, xw[i], { fill: MOM_GREY, borders: thin, size: 19, center: i > 0 })) }), ...actRows]),
+    table(nw, [
+      new D.TableRow({ children: [cell(tt('nextMeetingLbl'), nw[0], { fill: MOM_GREY, borders: black, size: 19 }), cell(M.next.date, nw[1], { borders: black }), cell(tt('momTime'), nw[2], { fill: MOM_GREY, borders: black, size: 19 }), cell(M.next.time, nw[3], { borders: black }), cell(tt('momLocation'), nw[4], { fill: MOM_GREY, borders: black, size: 19 }), cell(M.next.location, nw[5], { borders: black })] }),
+      new D.TableRow({ children: [cell(tt('objectiveLbl'), nw[0], { fill: MOM_GREY, borders: black, bold: true, size: 19 }), cell(M.next.objective, nw.slice(1).reduce((a, b) => a + b, 0), { span: 5, borders: black })] }),
+    ]),
   ];
-  await saveDocx(D, [{ properties: { page: { margin: { top: 900, bottom: 900, left: 900, right: 900 } } }, children }], name);
+  await saveDocx(D, [{ properties: { page: { margin: { top: 2700, bottom: 1000, left: 850, right: 850, header: 450, footer: 450 } } }, headers: { default: header }, footers: { default: footer }, children }], name);
 }

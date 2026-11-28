@@ -400,3 +400,13 @@ kbd { font: 600 12px/1 Inter, sans-serif; border: 1px solid rgba(255,255,255,.6)
 /* Follow-up item: new actions, decisions and notes below the review cards */
 .fu-extra { margin-top: var(--s6); padding-top: var(--s5); border-top: 2px solid var(--border); }
 .fu-link { margin-top: var(--s2); padding: 0 var(--s2); color: var(--primary-press); font-size: 15px; }
+/* Meeting page: objective, guests */
+.objective-card { display: flex; gap: var(--s5); flex-wrap: wrap; margin-bottom: var(--s4); }
+.objective-card .prepared { min-width: 200px; }
+.small-h { font-size: 13px; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+.guests { border-top: 1px solid var(--border); padding-top: var(--s3); }
+.guest-list { list-style: none; margin: var(--s2) 0; padding: 0; display: grid; gap: var(--s2); }
+.guest-list li { display: flex; align-items: center; gap: var(--s2); }
+.guest-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.guest-form .input { min-height: 44px; }
+.guest-form .btn { grid-column: 1 / -1; }

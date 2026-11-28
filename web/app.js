@@ -17,7 +17,7 @@ async function loadContext() {
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
     sb.from('project_members').select('*').eq('user_id', uid),
-    sb.from('profiles').select('id, username, full_name, role, active, email, language'),
+    sb.from('profiles').select('id, username, full_name, role, active, email, language, company, phone'),
   ]);
   const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes].find((r) => r.error)?.error;
   if (firstErr) throw new Error(firstErr.message);
@@ -293,6 +293,8 @@ function userDialog(u, roles, pane) {
       <label class="field"><span class="lbl">${esc(t('fullName'))}</span><input class="input" name="full_name" value="${esc(u?.full_name || '')}" autocomplete="off"></label>
       <label class="field"><span class="lbl">${esc(t('email'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" type="email" name="email" value="${esc(u?.email || '')}" autocomplete="off"><span class="hint">${esc(t('emailHint'))}</span></label>
       <label class="field"><span class="lbl">${esc(t('language'))}</span><select class="input" name="language">${LANGS.map((l) => `<option value="${l}" ${l === (u?.language || 'fr') ? 'selected' : ''}>${LANG_NAMES[l]}</option>`).join('')}</select></label>
+      <label class="field"><span class="lbl">${esc(t('company'))}</span><input class="input" name="company" value="${esc(u?.company ?? 'JESA')}" placeholder="${esc(t('companyPh'))}"><span class="hint">${esc(t('companyHint'))}</span></label>
+      <label class="field"><span class="lbl">${esc(t('phone'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" type="tel" name="phone" value="${esc(u?.phone || '')}" autocomplete="off"></label>
       <label class="field"><span class="lbl">${esc(t('globalRole'))}</span><select class="input" name="role" ${self ? 'disabled' : ''}><option value="user">${esc(t('roleUser'))}</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>${esc(t('roleAdmin'))}</option></select></label>
       <label class="field"><span class="lbl">${esc(u ? t('newPassword') : t('password'))}${u ? ` <span class="opt">(${esc(t('optional'))})</span>` : ''}</span><input class="input" type="password" name="password" autocomplete="new-password"><span class="hint">${esc(t('passwordHint'))}</span></label>
     </div>
@@ -331,6 +333,7 @@ function userDialog(u, roles, pane) {
           if (error) throw error;
           uid = data;
         }
+        { const r = await sb.rpc('admin_set_contact', { p_user: uid, p_company: el.company.value.trim(), p_phone: el.phone.value.trim() }); if (r.error) throw r.error; }
         // Project roles: only write what changed.
         const wanted = [...f.querySelectorAll('[data-project]')].map((s) => ({ project_id: Number(s.dataset.project), role: s.value }));
         const removed = wanted.filter((w) => !w.role && roleOf(w.project_id)).map((w) => w.project_id);

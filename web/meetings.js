@@ -51,6 +51,25 @@ export async function renderMeetings(params) {
 }
 
 // ───────── New meeting ─────────
+// Creates the meeting, its agenda (follow-up first, then the series template), usual attendees and guests.
+async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective }) {
+  const m = await q(sb.from('meetings').insert({
+    project_id, series_id: series?.id || null, title, starts_at, location, chair_id, prepared_by: chair_id,
+    objective: objective ?? series?.default_objective ?? '',
+  }).select('*').single());
+  const lang = series?.language || getLang();
+  const items = [{ meeting_id: m.id, position: 0, title: t('followupItem', {}, lang), is_followup: true, duration_min: 10 },
+    ...(series?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 1, title: it.title, duration_min: it.duration_min ?? null }))];
+  await q(sb.from('agenda_items').insert(items).select('id'));
+  const att = [...new Set(series?.default_attendees || [])].map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }));
+  if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
+  const guests = (series?.default_guests || []).filter((g) => g.name).map((g) => ({ meeting_id: m.id, name: g.name, company: g.company || '', email: g.email || '', phone: g.phone || '' }));
+  if (guests.length) await q(sb.from('meeting_guests').insert(guests).select('id'));
+  return m;
+}
+// "Name; Company; e-mail; phone" per line ⇄ [{name, company, email, phone}]
+const guestsToText = (list) => (list || []).map((g) => [g.name, g.company, g.email, g.phone].map((x) => x || '').join('; ').replace(/(; )+$/, '')).join('\n');
+const textToGuests = (txt) => txt.split('\n').map((l) => l.split(';').map((x) => x.trim())).filter((x) => x[0]).map(([name, company = '', email = '', phone = '']) => ({ name, company, email, phone }));
 async function newMeetingDialog(projectId) {
   const projects = managedProjects();
   if (!projects.length) return;
@@ -71,15 +90,16 @@ async function newMeetingDialog(projectId) {
       <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="location" placeholder="${esc(t('locationHint'))}"></label>
       <label class="field"><span class="lbl">${esc(t('chair'))}</span><select class="input" name="chair_id">${chairOpts(members)}</select></label>
     </div>
+    <label class="field"><span class="lbl">${esc(t('objective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px"></textarea></label>
     <p class="small muted" id="tplInfo"></p>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('createMeeting'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
     const applySeries = () => {
       const s = allSeries.find((x) => x.id === Number(el.series_id.value));
       if (s) {
-        el.title.value = s.name; el.location.value = s.default_location || el.location.value;
+        el.title.value = s.name; el.location.value = s.default_location || el.location.value; el.objective.value = s.default_objective || '';
         el.starts_at.value = `${el.starts_at.value.slice(0, 10)}T${s.default_time || '08:30'}`;
-        d.querySelector('#tplInfo').textContent = t('tplInfo', { n: (s.agenda_template || []).length, a: (s.default_attendees || []).length });
+        d.querySelector('#tplInfo').textContent = t('tplInfo', { n: (s.agenda_template || []).length, a: (s.default_attendees || []).length + (s.default_guests || []).length });
       } else d.querySelector('#tplInfo').textContent = '';
     };
     el.series_id.onchange = applySeries;
@@ -95,16 +115,10 @@ async function newMeetingDialog(projectId) {
       if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
       busy(f.querySelector('[type=submit]'), async () => {
         const s = allSeries.find((x) => x.id === Number(el.series_id.value));
-        const m = await q(sb.from('meetings').insert({
-          project_id: pid, series_id: s?.id || null, title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(),
-          location: el.location.value.trim(), chair_id: el.chair_id.value || state.profile.id,
-        }).select('*').single());
-        const lang = s?.language || getLang();
-        const items = [{ meeting_id: m.id, position: 0, title: t('followupItem', {}, lang), is_followup: true, duration_min: 10 },
-          ...(s?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 1, title: it.title, duration_min: it.duration_min ?? null }))];
-        await q(sb.from('agenda_items').insert(items).select('id'));
-        const att = [...new Set([...(s?.default_attendees || [])])].map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }));
-        if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
+        const m = await createMeeting({
+          project_id: pid, series: s, title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(),
+          location: el.location.value.trim(), chair_id: el.chair_id.value || state.profile.id, objective: el.objective.value.trim(),
+        });
         d.close(); toast(t('meetingCreated')); location.hash = `#/meeting/${m.id}`;
       });
     };
@@ -148,6 +162,8 @@ async function seriesDialog(s) {
     <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="default_location" value="${esc(s?.default_location || '')}" placeholder="${esc(t('locationHint'))}"></label>
     <label class="field"><span class="lbl">${esc(t('agendaTemplate'))}</span><textarea class="input" name="tpl" rows="5" placeholder="${esc(t('agendaTemplatePh'))}">${esc(tplText)}</textarea><span class="hint">${esc(t('agendaTemplateHint'))}</span></label>
     <fieldset><legend>${esc(t('defaultAttendees'))}</legend><div class="check-grid" id="attBox">${attChecks()}</div></fieldset>
+    <label class="field"><span class="lbl">${esc(t('defaultObjective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px">${esc(s?.default_objective || '')}</textarea></label>
+    <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
@@ -167,6 +183,7 @@ async function seriesDialog(s) {
           language: el.language.value, default_location: el.default_location.value.trim(), agenda_template: tpl,
           default_attendees: [...f.querySelectorAll('[name=att]:checked')].map((c) => c.value),
           external_recipients: emails().map((email) => ({ email })),
+          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value),
         };
         if (s) { row.active = el.active.checked; await q(sb.from('meeting_series').update(row).eq('id', s.id).select('id')); }
         else await q(sb.from('meeting_series').insert({ ...row, project_id: pid }).select('id'));
@@ -179,14 +196,16 @@ async function seriesDialog(s) {
 // ───────── Meeting data ─────────
 async function loadMeeting(id) {
   const m = await q(sb.from('meetings').select('*').eq('id', id).single());
-  const [agenda, attendance, decisions, raised, reviews] = await Promise.all([
+  const [agenda, attendance, decisions, raised, reviews, guests] = await Promise.all([
     q(sb.from('agenda_items').select('*').eq('meeting_id', id).order('position')),
     q(sb.from('attendance').select('*').eq('meeting_id', id)),
     q(sb.from('decisions').select('*').eq('meeting_id', id).order('created_at')),
     q(sb.from('actions_view').select('*').eq('meeting_id', id).order('number')),
     q(sb.from('action_updates_view').select('*').eq('meeting_id', id).order('created_at')),
+    q(sb.from('meeting_guests').select('*').eq('meeting_id', id).order('created_at')),
   ]);
-  return { m, agenda, attendance, decisions, raised, reviews, project: projectById(m.project_id) };
+  const series = m.series_id ? await q(sb.from('meeting_series').select('*').eq('id', m.series_id).maybeSingle()) : null;
+  return { m, agenda, attendance, decisions, raised, reviews, guests, series, project: projectById(m.project_id) };
 }
 // Open actions to follow up: everything open in the project not raised in this meeting,
 // plus actions closed during this meeting (so they stay visible with their new status).
@@ -203,7 +222,7 @@ async function loadFollowup(m) {
 // ───────── Meeting page ─────────
 export async function renderMeeting(id) {
   const data = await loadMeeting(id);
-  const { m, agenda, attendance, decisions, raised, reviews, project } = data;
+  const { m, agenda, attendance, decisions, raised, reviews, project, guests } = data;
   const manage = canManage(m.project_id);
   const editable = manage && m.status !== 'closed';
   const members = await projectMembers(m.project_id);
@@ -225,6 +244,10 @@ export async function renderMeeting(id) {
         ${editable ? `<button class="btn" type="button" id="editM">${icon('edit')}${esc(t('edit'))}</button>` : ''}
         ${manage && (m.status === 'planned' || isAdmin()) ? `<button class="btn ghost icon-btn" type="button" id="delM" aria-label="${esc(t('delete'))}" title="${esc(t('delete'))}">${icon('trash')}</button>` : ''}
       </div></div>
+    <section class="card objective-card">
+      <div class="grow"><h2 class="small-h">${esc(t('objective'))}</h2><p class="notes">${m.objective ? esc(m.objective) : `<span class="muted">${esc(t('noObjective'))}</span>`}</p></div>
+      <div class="prepared"><h2 class="small-h">${esc(t('preparedBy'))}</h2><p>${esc(personName(m.prepared_by || m.chair_id))}</p></div>
+    </section>
     <div class="meeting-grid">
       <section class="card stack">
         <div class="row" style="justify-content:space-between"><h2>${esc(t('agenda'))}</h2><span class="small muted num">${totalMin ? t('totalMin', { n: totalMin }) : ''}${totalAct ? ` · ${esc(t('actualShort', { t: fmtDur(totalAct) }))}` : ''}</span></div>
@@ -249,6 +272,15 @@ export async function renderMeeting(id) {
         <div class="att-list">${people.map((uid) => `<div class="att-row"><span class="avatar sm" aria-hidden="true">${esc((personName(uid) || '?').split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span><span class="grow">${esc(personName(uid))}</span>
           ${editable ? `<div class="seg mini" role="radiogroup" aria-label="${esc(personName(uid))}">${['present', 'absent', 'excused'].map((s) => `<label><input type="radio" name="att-${uid}" value="${s}" data-att="${uid}" ${attOf(uid) === s ? 'checked' : ''}><span>${esc(t(`att_${s}`))}</span></label>`).join('')}</div>`
             : `<span class="small ${attOf(uid) === 'present' ? '' : 'muted'}">${esc(attOf(uid) ? t(`att_${attOf(uid)}`) : '—')}</span>`}</div>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`}</div>
+        <div class="guests"><h3>${esc(t('guests'))} <span class="muted small">(${guests.length})</span></h3><p class="small muted">${esc(t('guestsIntro'))}</p>
+          <ul class="guest-list">${guests.map((g) => `<li><span class="grow"><strong>${esc(g.name)}</strong>${g.company ? ` · ${esc(g.company)}` : ''}<span class="small muted" style="display:block">${[g.email, g.phone].filter(Boolean).map(esc).join(' · ')}</span></span>
+            ${editable ? `<button class="btn ghost icon-btn sm" type="button" data-del-guest="${g.id}" aria-label="${esc(t('delete'))} ${esc(g.name)}">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
+          ${editable ? `<form class="guest-form" id="addGuest" novalidate>
+            <label class="field"><span class="sr">${esc(t('name'))}</span><input class="input" name="name" placeholder="${esc(t('name'))}"></label>
+            <label class="field"><span class="sr">${esc(t('company'))}</span><input class="input" name="company" placeholder="${esc(t('companyPh'))}"></label>
+            <label class="field"><span class="sr">${esc(t('email'))}</span><input class="input" type="email" name="email" placeholder="${esc(t('email'))}"></label>
+            <label class="field"><span class="sr">${esc(t('phone'))}</span><input class="input" type="tel" name="phone" placeholder="${esc(t('phone'))}"></label>
+            <button class="btn" type="submit">${icon('plus')}${esc(t('addGuest'))}</button></form>` : ''}</div>
       </section>
     </div>
     <section class="stack" style="margin-top:var(--s5)">
@@ -257,14 +289,23 @@ export async function renderMeeting(id) {
       <h2>${esc(t('decisions'))} <span class="muted">(${decisions.length})</span></h2>
       <ul class="decision-list">${decisions.map((dd) => `<li>${icon('decision')}<span>${esc(dd.text)}</span></li>`).join('') || `<li class="muted small">—</li>`}</ul>
       ${reviewedIds.size ? `<h2>${esc(t('followupDone'))} <span class="muted">(${reviewedIds.size})</span></h2><p class="small muted">${esc(t('followupDoneHint'))}</p>` : ''}
-    </section>`);
+    </section>
+    <form class="card stack" id="nextForm" novalidate style="margin-top:var(--s5)">
+      <h2>${esc(t('nextMeeting'))}</h2>
+      <div class="form-grid two">
+        <label class="field"><span class="lbl">${esc(t('dateTime'))}</span><input class="input" type="datetime-local" name="next_at" value="${m.next_meeting_at ? esc(toLocalInput(m.next_meeting_at)) : ''}" ${manage ? '' : 'disabled'}></label>
+        <label class="field"><span class="lbl">${esc(t('location'))}</span><input class="input" name="next_location" value="${esc(m.next_location || m.location || '')}" ${manage ? '' : 'disabled'}></label>
+      </div>
+      <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="next_objective" rows="2" style="min-height:64px" ${manage ? '' : 'disabled'}>${esc(m.next_objective || '')}</textarea></label>
+      ${manage ? `<div class="row wrap"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" id="planNext">${icon('calendar')}${esc(t('planNext'))}</button></div>` : ''}
+    </form>`);
 
   const reload = () => renderMeeting(id);
   bindActionCards($app, reload);
   document.getElementById('addAct')?.addEventListener('click', () => actionDialog({ projectId: m.project_id, meetingId: m.id, onSaved: reload }));
   const mb = document.getElementById('minBtn'), mm = document.getElementById('minMenu');
   mb.onclick = (e) => { e.stopPropagation(); mm.hidden = !mm.hidden; mb.setAttribute('aria-expanded', String(!mm.hidden)); if (!mm.hidden) document.addEventListener('click', () => { mm.hidden = true; }, { once: true }); };
-  mm.querySelectorAll('[data-fmt]').forEach((b) => (b.onclick = () => { mm.hidden = true; busy(mb, async () => { await exportMinutes({ ...data, followup: await loadFollowup(m) }, b.dataset.fmt); }, t('preparing')); }));
+  mm.querySelectorAll('[data-fmt]').forEach((b) => (b.onclick = () => { mm.hidden = true; busy(mb, async () => { const fresh = await loadMeeting(id); await exportMinutes({ ...fresh, followup: await loadFollowup(fresh.m) }, b.dataset.fmt); }, t('preparing')); }));
   document.getElementById('editM')?.addEventListener('click', () => editMeetingDialog(m, members, reload));
   document.getElementById('delM')?.addEventListener('click', async () => {
     if (!(await confirmDialog(t('confirmDeleteMeeting'), t('delete'), true))) return;
@@ -272,7 +313,31 @@ export async function renderMeeting(id) {
     if (error) return fail(error);
     toast(t('deleted')); location.hash = '#/meetings';
   });
+  const nf = document.getElementById('nextForm');
+  const nextRow = () => ({ next_meeting_at: nf.elements.next_at.value ? new Date(nf.elements.next_at.value).toISOString() : null, next_location: nf.elements.next_location.value.trim(), next_objective: nf.elements.next_objective.value.trim() });
+  nf.onsubmit = (e) => { e.preventDefault(); if (!manage) return; busy(nf.querySelector('[type=submit]'), async () => { await q(sb.from('meetings').update(nextRow()).eq('id', m.id).select('id')); toast(t('saved')); }); };
+  document.getElementById('planNext')?.addEventListener('click', (e) => {
+    if (!validate(nf, { next_at: (v) => (v ? '' : t('required')) })) return;
+    busy(e.currentTarget, async () => {
+      const row = nextRow();
+      await q(sb.from('meetings').update(row).eq('id', m.id).select('id'));
+      const nm = await createMeeting({ project_id: m.project_id, series: data.series, title: m.title, starts_at: row.next_meeting_at, location: row.next_location, chair_id: m.chair_id || state.profile.id, objective: row.next_objective || data.series?.default_objective || '' });
+      toast(t('meetingCreated')); location.hash = `#/meeting/${nm.id}`;
+    });
+  });
   if (!editable) return;
+  // Guests (attendees without a login)
+  const gf = document.getElementById('addGuest');
+  gf.onsubmit = (e) => {
+    e.preventDefault();
+    if (!validate(gf, { name: (v) => (v ? '' : t('required')), email: (v) => (v && !EMAIL_RE.test(v) ? t('badEmail') : '') })) return;
+    busy(gf.querySelector('[type=submit]'), async () => {
+      const el = gf.elements;
+      await q(sb.from('meeting_guests').insert({ meeting_id: m.id, name: el.name.value.trim(), company: el.company.value.trim(), email: el.email.value.trim(), phone: el.phone.value.trim() }).select('id'));
+      reload();
+    });
+  };
+  $app.querySelectorAll('[data-del-guest]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('meeting_guests').delete().eq('id', b.dataset.delGuest); if (error) fail(error); else reload(); }));
   // Attendance: saved on every change.
   $app.querySelectorAll('[data-att]').forEach((r) => (r.onchange = async () => {
     const { error } = await sb.from('attendance').upsert({ meeting_id: m.id, user_id: r.dataset.att, status: r.value }, { onConflict: 'meeting_id,user_id' });
@@ -337,13 +402,15 @@ function editMeetingDialog(m, members, onSaved) {
       <label class="field"><span class="lbl">${esc(t('location'))}</span><input class="input" name="location" value="${esc(m.location)}"></label>
       <label class="field"><span class="lbl">${esc(t('chair'))}</span><select class="input" name="chair_id">${members.map((p) => `<option value="${p.id}" ${p.id === m.chair_id ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}${members.some((p) => p.id === m.chair_id) || !m.chair_id ? '' : `<option value="${m.chair_id}" selected>${esc(personName(m.chair_id))}</option>`}</select></label>
     </div>
+    <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
+    <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
       busy(f.querySelector('[type=submit]'), async () => {
-        await q(sb.from('meetings').update({ title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value }).eq('id', m.id).select('id'));
+        await q(sb.from('meetings').update({ title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value, prepared_by: el.prepared_by.value || null, objective: el.objective.value.trim() }).eq('id', m.id).select('id'));
         d.close(); toast(t('saved')); onSaved();
       });
     };
@@ -445,7 +512,7 @@ export async function renderRun(id) {
         <div class="grow"><strong class="run-title">${esc(data.m.title)}</strong><span class="run-meta">${esc(data.project?.code || '')} · ${esc(fmtDateLong(data.m.starts_at))}</span></div>
         <div class="run-time"><span class="run-clock num" id="clock" title="${esc(t('elapsed'))}">${icon('clock')}<span>00:00</span></span><span class="run-plan" id="planInfo"></span></div>
         <span class="run-saved" id="savedInd" role="status">${esc(t('saved'))}</span>
-        <button class="btn" type="button" id="attBtn">${icon('users')}${esc(t('attendance'))} <span class="num">${present}</span></button>
+        <button class="btn" type="button" id="attBtn">${icon('users')}${esc(t('attendance'))} <span class="num">${present + data.guests.length}</span></button>
         <button class="btn primary" type="button" id="closeBtn">${icon('stop')}${esc(t('closeMeeting'))}</button>
         <button class="btn ghost" type="button" id="exitBtn">${icon('close')}${esc(t('exit'))}</button>
       </header>
@@ -591,6 +658,7 @@ export async function renderRun(id) {
     const st = (uid) => data.attendance.find((a) => a.user_id === uid)?.status || '';
     openDialog(`<div class="stack" style="padding:var(--s5)">${dialogHead(t('attendance'))}
       <div class="att-list">${ids.map((uid) => `<div class="att-row"><span class="grow">${esc(personName(uid))}</span><div class="seg mini" role="radiogroup" aria-label="${esc(personName(uid))}">${['present', 'absent', 'excused'].map((s) => `<label><input type="radio" name="a-${uid}" value="${s}" data-att="${uid}" ${st(uid) === s ? 'checked' : ''}><span>${esc(t(`att_${s}`))}</span></label>`).join('')}</div></div>`).join('')}</div>
+      ${data.guests.length ? `<h3 style="margin-top:var(--s4)">${esc(t('guests'))}</h3><ul class="guest-list">${data.guests.map((g) => `<li>${esc(g.name)}${g.company ? ` · <span class="muted">${esc(g.company)}</span>` : ''}</li>`).join('')}</ul>` : ''}
       <div class="dialog-foot"><button class="btn primary" type="button" data-close>${esc(t('done'))}</button></div></div>`, (d) => {
       d.querySelectorAll('[data-att]').forEach((r) => (r.onchange = async () => {
         const { error } = await sb.from('attendance').upsert({ meeting_id: id, user_id: r.dataset.att, status: r.value }, { onConflict: 'meeting_id,user_id' });

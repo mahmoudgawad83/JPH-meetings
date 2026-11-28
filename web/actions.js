@@ -190,6 +190,7 @@ export async function actionDialog(opts = {}) {
       <label class="field"><span class="lbl">${esc(t('due'))}</span><input class="input" type="date" name="due_date" value="${esc(a?.due_date || '')}"></label>
       <label class="field"><span class="lbl">${esc(t('priority'))}</span><select class="input" name="priority">${opt(PRIORITIES, a?.priority || pre.priority || 'medium', prioLabel)}</select></label>
     </div>
+    <label class="field"><span class="lbl">${esc(t('ownerText'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="owner_text" value="${esc(a?.owner_text || pre.owner_text || '')}" placeholder="${esc(t('ownerTextPh'))}"><span class="hint">${esc(t('ownerTextHint'))}</span></label>
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>
       <fieldset><legend>${esc(t('type'))}</legend><div class="seg" role="radiogroup">
@@ -267,7 +268,7 @@ export async function actionDialog(opts = {}) {
         let saved = a;
         if (editable) {
           const row = {
-            description: el.description.value.trim(), owner_id: el.owner_id.value || null, priority: el.priority.value,
+            description: el.description.value.trim(), owner_id: el.owner_id.value || null, owner_text: el.owner_text.value.trim(), priority: el.priority.value,
             equipment: el.equipment.value.trim(), type: el.type.value,
             sap_object: el.type.value === 'sap' ? el.sap_object.value : null,
             sap_notif_type: el.sap_notif_type.value.trim().toUpperCase(), sap_priority: el.sap_priority.value.trim(),
