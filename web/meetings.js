@@ -58,8 +58,9 @@ async function createMeeting({ project_id, series, title, starts_at, location, c
     objective: objective ?? series?.default_objective ?? '',
   }).select('*').single());
   const lang = series?.language || getLang();
+  // Every row must carry the same fields: in a multi-row insert Supabase sets a missing field to null, not its default.
   const items = [{ meeting_id: m.id, position: 0, title: t('followupItem', {}, lang), is_followup: true, duration_min: 10 },
-    ...(series?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 1, title: it.title, duration_min: it.duration_min ?? null }))];
+    ...(series?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 1, title: it.title, is_followup: false, duration_min: it.duration_min ?? null }))];
   await q(sb.from('agenda_items').insert(items).select('id'));
   const att = [...new Set(series?.default_attendees || [])].map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }));
   if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
