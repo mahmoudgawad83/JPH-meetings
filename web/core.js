@@ -31,6 +31,7 @@ const ICONS = {
   logout: '<path d="M14 4h3a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  sidebar: '<rect class="tone" x="3" y="4" width="6" height="16" rx="2"/><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M14 10l-2 2 2 2"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -180,17 +181,17 @@ function userMenu(id) {
     <button class="btn ghost" type="button" data-act="logout">${icon('logout')}${esc(t('signOut'))}</button>
   </div>`;
 }
-const brand = (cls = '') => `<a class="brand ${cls}" href="#/"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span></a>`;
+const brand = (cls = '') => `<a class="brand ${cls}" href="#/"><img class="brand-mini" src="icons/icon.svg" alt="" width="36" height="36"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span></a>`;
 export function shell(active, content) {
   const items = navItems();
   const p = state.profile;
-  return `<a class="skip" href="#main">${esc(t('skip'))}</a><div class="shell">
+  return `<a class="skip" href="#main">${esc(t('skip'))}</a><div class="shell${sideCollapsed() ? ' side-collapsed' : ''}">
     <aside class="sidebar" aria-label="${esc(t('mainNav'))}">
-      ${brand()}
-      <nav>${items.map(([k, href, ic, lbl]) => `<a class="side-link" href="${href}"${k === active ? ' aria-current="page"' : ''}>${icon(ic)}${esc(lbl)}</a>`).join('')}</nav>
+      <div class="side-head">${brand()}<button class="btn ghost icon-btn side-toggle" type="button" id="sideToggle" aria-expanded="${!sideCollapsed()}" aria-label="${esc(t(sideCollapsed() ? 'showMenu' : 'hideMenu'))}" title="${esc(t(sideCollapsed() ? 'showMenu' : 'hideMenu'))}">${icon('sidebar')}</button></div>
+      <nav>${items.map(([k, href, ic, lbl]) => `<a class="side-link" href="${href}"${k === active ? ' aria-current="page"' : ''} title="${esc(lbl)}">${icon(ic)}<span class="side-lbl">${esc(lbl)}</span></a>`).join('')}</nav>
       <div class="side-foot" style="position:relative">
         <button class="btn ghost user-btn" type="button" data-menu="m1" aria-haspopup="true" aria-expanded="false">
-          <span class="avatar" aria-hidden="true">${esc(initials(p))}</span><span class="grow"><span style="display:block">${esc(p.full_name || p.username)}</span><span class="small muted">${esc(isAdmin() ? t('roleAdmin') : t('roleUser'))}</span></span>
+          <span class="avatar" aria-hidden="true">${esc(initials(p))}</span><span class="grow side-lbl"><span style="display:block">${esc(p.full_name || p.username)}</span><span class="small muted">${esc(isAdmin() ? t('roleAdmin') : t('roleUser'))}</span></span>
         </button>${userMenu('m1')}
       </div>
     </aside>
@@ -221,7 +222,18 @@ export function bindLang(root = $app, after = rerender) {
     after();
   }));
 }
+// Left menu: full or collapsed to icons (remembered on this device).
+function sideCollapsed() { try { return localStorage.getItem('side') === 'collapsed'; } catch { return false; } }
 export function bindShell() {
+  const st = document.getElementById('sideToggle');
+  if (st) st.onclick = () => {
+    const shellEl = $app.querySelector('.shell');
+    const now = !shellEl.classList.contains('side-collapsed');
+    shellEl.classList.toggle('side-collapsed', now);
+    try { localStorage.setItem('side', now ? 'collapsed' : 'open'); } catch { /* ignore */ }
+    st.setAttribute('aria-expanded', String(!now)); st.setAttribute('aria-label', t(now ? 'showMenu' : 'hideMenu')); st.title = t(now ? 'showMenu' : 'hideMenu');
+    window.dispatchEvent(new Event('resize')); // let charts fit the new width
+  };
   $app.querySelectorAll('[data-menu]').forEach((btn) => {
     const menu = document.getElementById(btn.dataset.menu);
     btn.onclick = (e) => {
