@@ -46,3 +46,9 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
   `meeting_guests` without login), discussion per agenda item as bullets (notes lines, follow-up outcomes, decisions),
   action items (owner = user or `actions.owner_text`, due "TBD" when empty), next meeting block, "Submitted by"
   footer. Labels use the series' minutes language.
+- E-mails: `jobs/run.mjs` (GitHub Actions `emails.yml`, hourly at :17 + dispatched by Supabase via `email-timer.sql`).
+  Closing a meeting inserts `email_requests` (trigger `queue_minutes_email`); the job sends minutes with the PDF from
+  `web/mom.js` (shared, no browser APIs — also used by the download), daily reminders (`email_log` related_id
+  `reminder:<date>:<user>`), weekly summary (`weekly:<ISO week>`). Brevo via `jobs/lib/email.mjs`. HTML in
+  `jobs/lib/mail.mjs`, texts in `web/i18n.js` (`mail*`). PostgREST bulk inserts set missing keys to null: give every row
+  the same fields.

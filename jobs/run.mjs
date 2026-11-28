@@ -1,0 +1,192 @@
+// E-mail job (GitHub Actions, hourly + started by Supabase when minutes are queued).
+//   1. Minutes: every queued request (meeting closed / "Send minutes by e-mail") → e-mail with the MOM PDF.
+//   2. Daily reminder at Admin › Settings time: one e-mail per person with overdue / soon-due actions.
+//   3. Weekly summary on the chosen day and time to the weekly recipients.
+// Each step checks what was already sent, so running the job more often is harmless.
+//
+// Usage: node run.mjs                                  normal run
+//        node run.mjs --force reminder|weekly         send now, whatever the time
+//        node run.mjs --request 12                    only this minutes request
+//        node run.mjs --dry-run                       write the e-mails to jobs/out/, send and record nothing
+import { createClient } from '@supabase/supabase-js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { jsPDF } from 'jspdf';
+import { applyPlugin } from 'jspdf-autotable';
+import { t } from '../web/i18n.js';
+import { minutesModel, drawMinutesPdf, dmy, hm } from '../web/mom.js';
+import { zonedParts, addDays, toMinutes, isoWeek } from './lib/time.mjs';
+import { emailEnabled, sendEmail } from './lib/email.mjs';
+import { loadMeetingData } from './lib/data.mjs';
+import { wrap, h2, p, list, table, kpis, button, esc, statusBadge } from './lib/mail.mjs';
+
+applyPlugin(jsPDF);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const { values: args } = parseArgs({ options: {
+  force: { type: 'string' }, request: { type: 'string' }, 'dry-run': { type: 'boolean', default: false },
+} });
+const DRY = args['dry-run'];
+const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) { console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY'); process.exit(1); }
+const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ───────── Context ─────────
+const settings = must(await sb.from('settings').select('*').eq('id', 1).single());
+const TZ = settings.timezone || 'Africa/Casablanca';
+const APP = (process.env.APP_URL || settings.app_url || '').replace(/\/?$/, '/');
+const SENDER = settings.sender_name || 'JPH Meetings';
+const people = Object.fromEntries(must(await sb.from('profiles').select('*')).map((x) => [x.id, x]));
+const now = new Date();
+const loc = zonedParts(now, TZ);
+const today = loc.ymd;
+const nowMin = loc.hh * 60 + loc.mm;
+const daysLate = (due) => Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${due}T12:00:00Z`)) / 864e5);
+log(`Local ${today} ${loc.hh}:${String(loc.mm).padStart(2, '0')} (${TZ}); email=${emailEnabled} dry=${DRY}`);
+if (!emailEnabled && !DRY) log('E-mail is not configured (EMAIL_API_KEY / EMAIL_FROM): nothing will be sent.');
+
+async function deliver({ kind, related, to, subject, html, attachments = [], replyTo }) {
+  const list = [...new Map(to.filter((x) => EMAIL_RE.test(x.email || '')).map((x) => [x.email.toLowerCase(), { ...x, email: x.email.toLowerCase() }])).values()];
+  if (!list.length) { log(`${kind}: no recipient with an e-mail address`); return { sent: false, to: [] }; }
+  if (DRY) {
+    const dir = path.join(HERE, 'out'); await fs.mkdir(dir, { recursive: true });
+    const base = `${kind}-${String(related).replace(/[^a-z0-9-]+/gi, '_')}`;
+    await fs.writeFile(path.join(dir, `${base}.html`), html);
+    for (const a of attachments) await fs.writeFile(path.join(dir, a.filename), a.content);
+    log(`DRY ${kind} → ${list.map((x) => x.email).join(', ')} | ${subject}`);
+    return { sent: true, to: list.map((x) => x.email) };
+  }
+  if (!emailEnabled) return { sent: false, to: [] };
+  await sendEmail({ to: list, subject, html, senderName: SENDER, attachments, replyTo });
+  await sb.from('email_log').insert(list.map((x) => ({ kind, to_email: x.email, subject, related_id: String(related), status: 'sent' })));
+  log(`sent ${kind} → ${list.length} recipient(s) | ${subject}`);
+  return { sent: true, to: list.map((x) => x.email) };
+}
+const alreadySent = async (kind, related) => (await sb.from('email_log').select('id', { count: 'exact', head: true }).eq('kind', kind).eq('related_id', related)).count > 0;
+
+// ───────── 1. Minutes ─────────
+async function logoDataUrl() {
+  try { return `data:image/png;base64,${(await fs.readFile(path.join(HERE, '../web/brand/jesa-logo.png'))).toString('base64')}`; } catch { return null; }
+}
+async function minutesEmail(req) {
+  const data = await loadMeetingData(sb, req.meeting_id);
+  const { m, project, series } = data;
+  const M = minutesModel(data, { people, tz: TZ });
+  const lang = M.lang, tt = M.tt;
+  const doc = drawMinutesPdf(new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }), M, await logoDataUrl());
+  const pdf = Buffer.from(doc.output('arraybuffer'));
+  const fileName = `MOM_${M.title.replace(/[^A-Za-z0-9]+/g, '_')}_${dmy(m.starts_at, TZ).split('/').reverse().join('-')}.pdf`;
+  // Everyone invited (with an e-mail), the chair, the minutes taker, guests and the series' extra recipients.
+  const to = [
+    ...data.attendance.map((a) => people[a.user_id]).filter((x) => x?.active !== false),
+    people[m.chair_id], people[m.prepared_by],
+    ...data.guests.map((g) => ({ email: g.email, name: g.name })),
+    ...(series?.external_recipients || []),
+  ].filter(Boolean).map((x) => ({ email: x.email, name: x.full_name || x.name || '' }));
+  const decisions = data.decisions.map((d) => esc(d.text));
+  const body = [
+    p(esc(t('mailMinutesIntro', { title: M.title, date: M.info.date }, lang))),
+    table([], [[`<b>${esc(tt('momDate'))}</b>`, `${esc(M.info.date)} · ${esc(M.info.time)}`], [`<b>${esc(tt('momLocation'))}</b>`, esc(M.info.location || '—')],
+      [`<b>${esc(tt('chair'))}</b>`, esc(people[m.chair_id]?.full_name || '—')], [`<b>${esc(tt('momPrepared'))}</b>`, esc(M.info.preparedBy)]], ['38%']),
+    M.objective ? h2(tt('objectiveLbl')) + p(esc(M.objective)) : '',
+    h2(`${tt('decisions')} (${decisions.length})`), list(decisions),
+    h2(`${tt('sec4').replace(/^\d+\.\s*/, '')} (${M.actions.length})`),
+    M.actions.length ? table([tt('colAction'), tt('colOwner'), tt('colDue')], M.actions.map(([a, o, d]) => [esc(a), esc(o), esc(d)]), ['', '24%', '18%']) : p('—', true),
+    M.next.date ? h2(tt('nextMeetingLbl')) + p(esc(`${M.next.date} · ${M.next.time}${M.next.location ? ` · ${M.next.location}` : ''}${M.next.objective ? ` — ${M.next.objective}` : ''}`)) : '',
+    p(esc(t('mailMinutesAttached', {}, lang)), true),
+    button(`${APP}#/meeting/${m.id}`, t('mailOpenMeeting', {}, lang)),
+  ].join('');
+  const subject = t('mailMinutesSubject', { code: project.code, title: M.title, date: M.info.date }, lang);
+  const html = wrap({ title: `${tt('momTitle')} — ${M.title}`, preheader: subject, body, lang, appName: t('appName', {}, lang) });
+  const res = await deliver({ kind: 'minutes', related: m.id, to, subject, html, attachments: [{ filename: fileName, content: pdf }], replyTo: people[m.prepared_by || m.chair_id]?.email || undefined });
+  if (DRY) return;
+  if (res.sent) {
+    await sb.from('email_requests').update({ status: 'sent', sent_at: new Date().toISOString(), recipients: res.to, error: null }).eq('id', req.id);
+    await sb.from('meetings').update({ minutes_sent_at: new Date().toISOString() }).eq('id', m.id);
+  } else {
+    await sb.from('email_requests').update({ status: emailEnabled ? 'skipped' : 'queued', error: emailEnabled ? 'No recipient with an e-mail address' : null }).eq('id', req.id);
+  }
+}
+async function processMinutes() {
+  let qy = sb.from('email_requests').select('*').eq('kind', 'minutes').order('created_at').limit(20);
+  qy = args.request ? qy.eq('id', Number(args.request)) : qy.eq('status', 'queued');
+  for (const req of must(await qy)) {
+    try { await minutesEmail(req); }
+    catch (e) {
+      log(`minutes request ${req.id} failed: ${e.message}`);
+      if (!DRY) await sb.from('email_requests').update({ status: 'error', error: String(e.message).slice(0, 500) }).eq('id', req.id);
+    }
+  }
+}
+
+// ───────── 2. Daily reminder ─────────
+async function reminders() {
+  const due = args.force === 'reminder' || (settings.email_reminders && nowMin >= toMinutes(settings.reminder_time) && nowMin < toMinutes(settings.reminder_time) + 180);
+  if (!due) return;
+  const until = addDays(today, settings.reminder_days_ahead ?? 2);
+  const rows = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress']).not('owner_id', 'is', null)
+    .lte('due_date', until).order('due_date').order('number'));
+  const byOwner = new Map();
+  for (const a of rows) { if (!byOwner.has(a.owner_id)) byOwner.set(a.owner_id, []); byOwner.get(a.owner_id).push({ ...a, days_late: daysLate(a.due_date), overdue: a.due_date < today }); }
+  for (const [uid, acts] of byOwner) {
+    const u = people[uid];
+    if (!u || !u.active || !u.reminders || !EMAIL_RE.test(u.email || '')) continue;
+    const related = `reminder:${today}:${uid}`;
+    if (!DRY && args.force !== 'reminder' && await alreadySent('reminder', related)) continue;
+    const lang = u.language || 'fr';
+    const late = acts.filter((a) => a.overdue), soon = acts.filter((a) => !a.overdue);
+    const rowsOf = (list) => list.map((a) => [`<b style="white-space:nowrap">${esc(a.ref)}</b>`, esc(a.description) + (a.equipment ? `<br><span style="color:#475569;font-size:12px">${esc(a.equipment)}</span>` : ''), esc(dmy(a.due_date, TZ)), statusBadge(a, lang)]);
+    const head = [t('ref', {}, lang), t('description', {}, lang), t('due', {}, lang), t('status', {}, lang)];
+    const body = [
+      p(esc(t('mailHello', { n: (u.full_name || u.username).split(' ')[0] }, lang))),
+      p(esc(t('mailReminderIntro', { late: late.length, soon: soon.length }, lang))),
+      kpis([[t('overdue', {}, lang), late.length, late.length > 0], [t('mailDueSoon', { d: settings.reminder_days_ahead ?? 2 }, lang), soon.length]]),
+      late.length ? h2(t('overdue', {}, lang)) + table(head, rowsOf(late), ['14%', '', '16%', '20%']) : '',
+      soon.length ? h2(t('mailDueSoon', { d: settings.reminder_days_ahead ?? 2 }, lang)) + table(head, rowsOf(soon), ['14%', '', '16%', '20%']) : '',
+      button(`${APP}#/actions?owner=me&status=open,in_progress`, t('mailOpenMyActions', {}, lang)),
+      p(esc(t('mailReminderOff', {}, lang)), true),
+    ].join('');
+    const subject = t('mailReminderSubject', { late: late.length, soon: soon.length }, lang);
+    await deliver({ kind: 'reminder', related, to: [{ email: u.email, name: u.full_name }], subject, html: wrap({ title: t('mailReminderTitle', {}, lang), preheader: subject, body, lang, appName: t('appName', {}, lang), footerNote: t('mailFooterAuto', {}, lang) }) });
+  }
+}
+
+// ───────── 3. Weekly summary ─────────
+async function weekly() {
+  const due = args.force === 'weekly' || (settings.email_weekly && loc.weekday === settings.weekly_day && nowMin >= toMinutes(settings.weekly_time));
+  if (!due) return;
+  const related = `weekly:${isoWeek(today)}`;
+  if (!DRY && args.force !== 'weekly' && await alreadySent('weekly', related)) return;
+  const to = (settings.weekly_recipients || []).map((email) => ({ email }));
+  if (!to.length) { log('weekly: no recipients set in Admin › Settings'); return; }
+  const lang = settings.weekly_language || 'fr';
+  const since = addDays(today, -7);
+  const projects = must(await sb.from('projects').select('*').eq('active', true).order('code'));
+  const open = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress']));
+  const closed = must(await sb.from('actions_view').select('id, project_id').eq('status', 'done').gte('closed_at', `${since}T00:00:00Z`));
+  const created = must(await sb.from('actions').select('id, project_id').gte('created_at', `${since}T00:00:00Z`));
+  const meetings = must(await sb.from('meetings').select('id, project_id').eq('status', 'closed').gte('closed_at', `${since}T00:00:00Z`));
+  const n = (arr, pid) => arr.filter((x) => x.project_id === pid).length;
+  const late = open.filter((a) => a.due_date && a.due_date < today).map((a) => ({ ...a, overdue: true, days_late: daysLate(a.due_date) }))
+    .sort((a, b) => b.days_late - a.days_late);
+  const body = [
+    p(esc(t('mailWeeklyIntro', { from: dmy(since, TZ), to: dmy(today, TZ) }, lang))),
+    kpis([[t('openActions', {}, lang), open.length], [t('overdue', {}, lang), late.length, late.length > 0], [t('mailClosed7', {}, lang), closed.length], [t('mailNew7', {}, lang), created.length]]),
+    h2(t('projects', {}, lang)),
+    table([t('project', {}, lang), t('openActions', {}, lang), t('overdue', {}, lang), t('mailClosed7', {}, lang), t('mailMeetings7', {}, lang), t('sapQueue', {}, lang)],
+      projects.map((pr) => [`<b>${esc(pr.code)}</b><br><span style="color:#475569;font-size:12px">${esc(pr.name)}</span>`, n(open, pr.id), n(late, pr.id) ? `<b style="color:#9A3412">${n(late, pr.id)}</b>` : '0', n(closed, pr.id), n(meetings, pr.id), open.filter((a) => a.project_id === pr.id && a.type === 'sap' && a.sap_state === 'pending').length])),
+    late.length ? h2(t('mailTopOverdue', { n: Math.min(late.length, 15) }, lang)) + table([t('ref', {}, lang), t('description', {}, lang), t('owner', {}, lang), t('due', {}, lang)],
+      late.slice(0, 15).map((a) => [`<b style="white-space:nowrap">${esc(a.ref)}</b>`, esc(a.description), esc(a.owner_name || '—'), `${esc(dmy(a.due_date, TZ))}<br>${statusBadge(a, lang)}`]), ['14%', '', '22%', '20%']) : '',
+    button(`${APP}#/actions?overdue=1`, t('mailOpenOverdue', {}, lang)),
+  ].join('');
+  const subject = t('mailWeeklySubject', { week: isoWeek(today).split('-W')[1] }, lang);
+  await deliver({ kind: 'weekly', related, to, subject, html: wrap({ title: t('mailWeeklyTitle', {}, lang), preheader: subject, body, lang, appName: t('appName', {}, lang), footerNote: t('mailFooterAuto', {}, lang) }) });
+}
+
+await processMinutes();
+if (!args.request) { await reminders(); await weekly(); }
+log('done');

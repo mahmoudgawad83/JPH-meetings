@@ -410,3 +410,11 @@ kbd { font: 600 12px/1 Inter, sans-serif; border: 1px solid rgba(255,255,255,.6)
 .guest-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
 .guest-form .input { min-height: 44px; }
 .guest-form .btn { grid-column: 1 / -1; }
+/* Minutes e-mail status on a closed meeting */
+.mail-card { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin-bottom: var(--s4); }
+.mail-card > .icon { color: var(--primary); }
+.mail-card.mail-sent { border-color: #A7F3D0; background: #F7FDFA; }
+.mail-card.mail-error, .mail-card.mail-skipped { border-color: #FECACA; background: #FFFBFB; }
+.badge.rq-sent { background: var(--st-done-bg); color: var(--st-done-fg); }
+.badge.rq-error, .badge.rq-skipped { background: #FEE2E2; color: #991B1B; }
+.badge.rq-queued { background: #DBEAFE; color: #1E40AF; }

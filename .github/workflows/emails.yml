@@ -1,0 +1,48 @@
+name: E-mails (minutes, reminders, weekly summary)
+# Runs every hour; Supabase also starts it right away when minutes are queued (supabase/email-timer.sql).
+# The job checks what was already sent, so extra runs are harmless.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      request:
+        description: 'Internal: minutes request number (empty = normal run)'
+        required: false
+      force:
+        description: 'Send now whatever the time'
+        type: choice
+        options: [normal, reminder, weekly]
+        default: normal
+      dry_run:
+        description: 'Test only: build the e-mails without sending (download them from the run page)'
+        type: boolean
+        default: false
+concurrency: { group: emails, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: jobs } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: jobs/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - name: Run
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          EMAIL_PROVIDER: ${{ vars.EMAIL_PROVIDER || 'brevo' }}
+          EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          ARGS=()
+          if [ -n "${{ inputs.request }}" ]; then ARGS+=(--request "${{ inputs.request }}"); fi
+          if [ -n "${{ inputs.force }}" ] && [ "${{ inputs.force }}" != "normal" ]; then ARGS+=(--force "${{ inputs.force }}"); fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS+=(--dry-run); fi
+          node run.mjs "${ARGS[@]}"
+      - if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with: { name: test-emails, path: 'jobs/out/*' }

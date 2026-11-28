@@ -228,6 +228,14 @@ export async function renderMeeting(id) {
   const manage = canManage(m.project_id);
   const editable = manage && m.status !== 'closed';
   const members = await projectMembers(m.project_id);
+  const mailReq = m.status === 'closed' ? (await q(sb.from('email_requests').select('*').eq('meeting_id', m.id).order('created_at', { ascending: false }).limit(1)))[0] : null;
+  const mailState = () => {
+    if (!mailReq) return state.settings?.email_minutes === false ? t('minutesOffNote') : t('minutesNotSent');
+    if (mailReq.status === 'sent') return t('minutesSentTo', { d: fmtDateTime(mailReq.sent_at), n: mailReq.recipients.length });
+    if (mailReq.status === 'error') return t('minutesError', { e: mailReq.error || '?' });
+    if (mailReq.status === 'skipped') return t('minutesSkipped');
+    return t('minutesQueued');
+  };
   const attOf = (uid) => attendance.find((a) => a.user_id === uid)?.status || '';
   const people = [...new Set([...members.map((x) => x.id), ...attendance.map((a) => a.user_id)])];
   const reviewedIds = new Set(reviews.map((r) => r.action_id));
@@ -246,6 +254,8 @@ export async function renderMeeting(id) {
         ${editable ? `<button class="btn" type="button" id="editM">${icon('edit')}${esc(t('edit'))}</button>` : ''}
         ${manage && (m.status === 'planned' || isAdmin()) ? `<button class="btn ghost icon-btn" type="button" id="delM" aria-label="${esc(t('delete'))}" title="${esc(t('delete'))}">${icon('trash')}</button>` : ''}
       </div></div>
+    ${m.status === 'closed' ? `<section class="card mail-card mail-${mailReq?.status || 'none'}">${icon('mail')}<div class="grow"><strong>${esc(t('minutesEmail'))}</strong><p class="small">${esc(mailState())}</p></div>
+      ${manage ? `<button class="btn" type="button" id="sendMin">${icon('mail')}${esc(mailReq ? t('sendAgain') : t('sendMinutes'))}</button>` : ''}</section>` : ''}
     <section class="card objective-card">
       <div class="grow"><h2 class="small-h">${esc(t('objective'))}</h2><p class="notes">${m.objective ? esc(m.objective) : `<span class="muted">${esc(t('noObjective'))}</span>`}</p></div>
       <div class="prepared"><h2 class="small-h">${esc(t('preparedBy'))}</h2><p>${esc(personName(m.prepared_by || m.chair_id))}</p></div>
@@ -315,6 +325,10 @@ export async function renderMeeting(id) {
     if (error) return fail(error);
     toast(t('deleted')); location.hash = '#/meetings';
   });
+  document.getElementById('sendMin')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    await q(sb.from('email_requests').insert({ kind: 'minutes', meeting_id: m.id }).select('id'));
+    toast(t('minutesQueued')); reload();
+  }));
   const nf = document.getElementById('nextForm');
   const nextRow = () => ({ next_meeting_at: nf.elements.next_at.value ? new Date(nf.elements.next_at.value).toISOString() : null, next_location: nf.elements.next_location.value.trim(), next_objective: nf.elements.next_objective.value.trim() });
   nf.onsubmit = (e) => { e.preventDefault(); if (!manage) return; busy(nf.querySelector('[type=submit]'), async () => { await q(sb.from('meetings').update(nextRow()).eq('id', m.id).select('id')); toast(t('saved')); }); };

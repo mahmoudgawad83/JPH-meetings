@@ -615,3 +615,47 @@ begin
 end $$;
 revoke execute on function public.admin_set_contact(uuid,text,text) from public, anon;
 grant execute on function public.admin_set_contact(uuid,text,text) to authenticated;
+
+-- ───────────────────────── Build 5: e-mails ─────────────────────────
+alter table public.meetings add column if not exists minutes_sent_at timestamptz;
+alter table public.settings add column if not exists weekly_language text not null default 'fr';
+alter table public.settings add column if not exists app_url text not null default 'https://mahmoudgawad83.github.io/JPH-meetings/';
+do $$ begin
+  alter table public.settings add constraint settings_weekly_language_chk check (weekly_language in ('en','fr'));
+exception when duplicate_object then null; end $$;
+
+-- E-mail requests handled by the e-mail job (jobs/run.mjs on GitHub Actions).
+create table if not exists public.email_requests (
+  id bigserial primary key,
+  kind text not null default 'minutes' check (kind in ('minutes')),
+  meeting_id uuid not null references public.meetings(id) on delete cascade,
+  created_by uuid default auth.uid() references public.profiles(id),
+  created_at timestamptz not null default now(),
+  status text not null default 'queued' check (status in ('queued','sent','error','skipped')),
+  sent_at timestamptz,
+  recipients text[] not null default '{}',
+  error text
+);
+create index if not exists email_requests_queued on public.email_requests (created_at) where status = 'queued';
+alter table public.email_requests enable row level security;
+drop policy if exists email_requests_read on public.email_requests;
+drop policy if exists email_requests_insert on public.email_requests;
+create policy email_requests_read on public.email_requests for select to authenticated using (public.meeting_project(meeting_id) in (select public.my_project_ids()));
+create policy email_requests_insert on public.email_requests for insert to authenticated with check (public.can_manage(public.meeting_project(meeting_id)) and status = 'queued');
+grant select, insert on public.email_requests to authenticated;
+grant all on public.email_requests to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+
+-- Closing a meeting queues its minutes e-mail (if minutes e-mails are on in Admin › Settings).
+create or replace function public.queue_minutes_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status = 'closed' and old.status is distinct from 'closed'
+     and coalesce((select email_minutes from settings where id = 1), false) then
+    insert into email_requests (kind, meeting_id, created_by) values ('minutes', new.id, auth.uid());
+  end if;
+  return new;
+end $$;
+drop trigger if exists meetings_queue_minutes on public.meetings;
+create trigger meetings_queue_minutes after update of status on public.meetings
+for each row execute function public.queue_minutes_email();

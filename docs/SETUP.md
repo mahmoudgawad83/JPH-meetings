@@ -14,27 +14,47 @@ All services below have free plans. Each step says **who** does it.
    - the **publishable / anon key** (public, safe to share)
    - the **secret / service_role key** (SECRET — only goes into GitHub secrets, step 3)
 
-## 2. E-mail: Brevo (admin, ~5 min) — needed for the e-mail build
+## 2. E-mail: Brevo (admin, ~5 min)
 1. Sign up at <https://www.brevo.com> with a **new account** for meetings (free: 300 e-mails/day,
    not shared with Housekeeping).
-2. **Senders, domains & dedicated IPs → Senders → Add a sender**: the new meetings address; confirm
+2. **Senders, domains & dedicated IPs → Senders → Add a sender**: the meetings address; confirm
    the verification e-mail.
 3. **SMTP & API → API keys → Generate a new API key** (keep it secret, step 3).
 
-## 3. GitHub settings (admin, ~5 min)
-Repository → **Settings → Pages → Source: GitHub Actions**.
+## 3. GitHub settings (admin, ~10 min)
+Repository → **Settings → Pages → Source: GitHub Actions** (done).
 
-For the e-mail build, **Settings → Secrets and variables → Actions**:
+**Settings → Secrets and variables → Actions**:
 
 | Secret | Value |
 |---|---|
-| `SUPABASE_URL` | Project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | secret / service_role key |
+| `SUPABASE_URL` | `https://djamieeusiqzkekkaggi.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API keys → **secret** key (`sb_secret_…`) |
 | `EMAIL_API_KEY` | Brevo API key |
 
 | Variable | Value |
 |---|---|
 | `EMAIL_FROM` | the verified sender address |
+| `APP_URL` | `https://mahmoudgawad83.github.io/JPH-meetings/` (link in the e-mails) |
+
+**Instant minutes + hourly timer** (recommended — GitHub's own hourly schedule can be late):
+1. GitHub → your picture → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+   Generate new token**: repository access **Only JPH-meetings**, permission **Actions: Read and write**.
+2. Open [`supabase/email-timer.sql`](../supabase/email-timer.sql), paste the token in place of
+   `PASTE-YOUR-GITHUB-TOKEN-HERE`, run it in Supabase → SQL Editor. Don't save the token elsewhere.
+
+**Test without sending:** GitHub → **Actions → E-mails → Run workflow**, choose `reminder` or `weekly`,
+tick **dry run** → download the e-mails from the run page.
+
+### What is sent
+| E-mail | When | To |
+|---|---|---|
+| Minutes (+ PDF in the MOM template) | a few minutes after a meeting is closed, or **Send minutes by e-mail** on the meeting page | everyone on the attendance list with an e-mail, chair, minutes taker, guests, the series' extra recipients |
+| Daily reminder | Admin › Settings › reminder time (within 3 hours after it) | each person with overdue / soon-due actions, in their language; they can turn it off in My account |
+| Weekly summary | Admin › Settings › weekly day and time | weekly recipients, in the weekly language |
+
+Users receive e-mails only if they have an **e-mail address** (Admin › Users or My account).
+Everything sent is listed in **Admin › E-mails**.
 
 ## 4. Connect the app (Claude does this)
 `web/config.js` gets the Project URL and publishable key; pushing to `main` publishes the app at

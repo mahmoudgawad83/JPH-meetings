@@ -8,7 +8,7 @@ SAP-related actions to the planner. English and French.
 |---|---|---|
 | App | `web/` → GitHub Pages | Vanilla JS web app (PWA), Supabase JS |
 | Database, logins | `supabase/schema.sql` | Supabase (Postgres + row-level security + Auth) |
-| E-mails, PDF/Word, scheduled jobs | `jobs/` → GitHub Actions *(next builds)* | Node 22, Brevo |
+| E-mails (minutes, reminders, weekly summary) | `jobs/` → GitHub Actions | Node 22, Brevo, jsPDF |
 | Specification | `docs/SPEC.md` | |
 | Design rules | `design-system/MASTER.md` | from the UI UX Pro Max skill data |
 
@@ -25,4 +25,5 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ Actions: list with filters kept in the link, action dialog with status, comment and history
 - ✅ Minutes in the JESA MOM template (objective, attendance with guests, discussion, action items, next meeting)
 - ✅ Exports: action plan as Excel, CSV, PDF, Word; minutes as PDF, Word (made in the browser)
-- ⏳ Next: e-mails (minutes, daily reminder, weekly summary), dashboard charts, SAP queue for planners
+- ✅ E-mails: minutes with the MOM PDF on close, daily reminder per person, weekly summary (Admin › E-mails log)
+- ⏳ Next: dashboard charts, SAP queue for planners

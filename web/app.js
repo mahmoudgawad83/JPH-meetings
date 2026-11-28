@@ -201,13 +201,13 @@ function renderMe() {
 
 // ───────── Admin ─────────
 async function renderAdmin(tab) {
-  const tabs = [['projects', 'layers'], ['users', 'users'], ['settings', 'sliders']];
+  const tabs = [['projects', 'layers'], ['users', 'users'], ['settings', 'sliders'], ['emails', 'mail']];
   if (!tabs.some(([k]) => k === tab)) tab = 'projects';
   render('admin', `<div class="page-head"><h1>${esc(t('admin'))}</h1></div>
     <nav class="tabs">${tabs.map(([k, ic]) => `<a href="#/admin/${k}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(t(k))}</a>`).join('')}</nav>
     <section id="pane"><p class="muted">…</p></section>`);
   const pane = document.getElementById('pane');
-  await ({ projects: adminProjects, users: adminUsers, settings: adminSettings })[tab](pane);
+  await ({ projects: adminProjects, users: adminUsers, settings: adminSettings, emails: adminEmails })[tab](pane);
 }
 
 async function refreshProjects() {
@@ -349,6 +349,28 @@ function userDialog(u, roles, pane) {
   });
 }
 
+// Admin › E-mails: what the e-mail job sent, and the minutes requests with their status.
+async function adminEmails(pane) {
+  const [log, reqs, mtgs] = await Promise.all([
+    q(sb.from('email_log').select('*').order('sent_at', { ascending: false }).limit(100)),
+    q(sb.from('email_requests').select('*').order('created_at', { ascending: false }).limit(30)),
+    q(sb.from('meetings').select('id, title, starts_at').order('starts_at', { ascending: false }).limit(200)),
+  ]);
+  const mt = (id) => mtgs.find((x) => x.id === id);
+  pane.innerHTML = `<div class="stack">
+    <div class="info">${icon('info')}<p class="small">${esc(t('emailsInfo'))}</p></div>
+    <h2>${esc(t('emailRequests'))}</h2>
+    ${reqs.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('when'))}</th><th>${esc(t('meetings'))}</th><th>${esc(t('status'))}</th><th>${esc(t('recipient'))}</th></tr></thead><tbody>
+      ${reqs.map((r) => `<tr><td class="nowrap small">${esc(fmtDateTime(r.created_at))}</td><td><a href="#/meeting/${r.meeting_id}">${esc(mt(r.meeting_id)?.title || '—')}</a> <span class="small muted">${esc(mt(r.meeting_id) ? fmtDate(mt(r.meeting_id).starts_at) : '')}</span></td>
+        <td><span class="badge rq-${r.status}">${esc(t(`rq_${r.status}`))}</span>${r.error ? `<div class="small" style="color:var(--danger)">${esc(r.error)}</div>` : ''}</td><td class="small">${r.recipients?.length || ''}</td></tr>`).join('')}
+    </tbody></table></div>` : `<p class="muted">${esc(t('noEmails'))}</p>`}
+    <h2>${esc(t('emailLog'))}</h2>
+    ${log.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('when'))}</th><th>${esc(t('kind'))}</th><th>${esc(t('recipient'))}</th><th>${esc(t('subject'))}</th></tr></thead><tbody>
+      ${log.map((l) => `<tr><td class="nowrap small">${esc(fmtDateTime(l.sent_at))}</td><td class="small">${esc(t(`kind_${l.kind}`))}</td><td class="small">${esc(l.to_email)}</td><td class="small">${esc(l.subject)}</td></tr>`).join('')}
+    </tbody></table></div>` : `<p class="muted">${esc(t('noEmails'))}</p>`}
+  </div>`;
+}
+
 async function adminSettings(pane) {
   const { data: s, error } = await sb.from('settings').select('*').eq('id', 1).single(); if (error) throw error;
   const days = t('days');
@@ -372,6 +394,7 @@ async function adminSettings(pane) {
         <label class="field"><span class="lbl">${esc(t('weeklyDay'))}</span><select class="input" name="weekly_day">${days.map((d, i) => `<option value="${i + 1}" ${s.weekly_day === i + 1 ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></label>
         <label class="field"><span class="lbl">${esc(t('weeklyTime'))}</span><input class="input" type="time" name="weekly_time" value="${esc(s.weekly_time)}"></label>
       </div>
+      <label class="field"><span class="lbl">${esc(t('weeklyLanguage'))}</span><select class="input" name="weekly_language">${LANGS.map((l) => `<option value="${l}" ${l === (s.weekly_language || 'fr') ? 'selected' : ''}>${LANG_NAMES[l]}</option>`).join('')}</select></label>
       <label class="field"><span class="lbl">${esc(t('weeklyRecipients'))}</span><textarea class="input" name="weekly_recipients" rows="2" style="min-height:72px">${esc((s.weekly_recipients || []).join(', '))}</textarea><span class="hint">${esc(t('commaSeparated'))}</span></label>
     </fieldset>
     <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`;
@@ -394,7 +417,7 @@ async function adminSettings(pane) {
         sender_name: el.sender_name.value.trim(), timezone: el.timezone.value.trim(),
         email_minutes: el.email_minutes.checked, email_reminders: el.email_reminders.checked, email_weekly: el.email_weekly.checked,
         reminder_time: el.reminder_time.value, reminder_days_ahead: Number(el.reminder_days_ahead.value),
-        weekly_day: Number(el.weekly_day.value), weekly_time: el.weekly_time.value, weekly_recipients: emails(),
+        weekly_day: Number(el.weekly_day.value), weekly_time: el.weekly_time.value, weekly_recipients: emails(), weekly_language: el.weekly_language.value,
         updated_at: new Date().toISOString(),
       };
       const { error: err } = await sb.from('settings').update(row).eq('id', 1); if (err) throw err;
