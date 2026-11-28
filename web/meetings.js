@@ -416,6 +416,7 @@ export async function renderRun(id) {
           <div class="row wrap" style="gap:8px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}${typeBadge(a)}${rv.has(a.id) ? `<span class="badge reviewed-b">${icon('check')}${esc(t('reviewed'))}</span>` : ''}</div>
           <p class="fu-desc">${esc(a.description)}</p>
           <p class="fu-meta">${esc(a.owner_name || t('unassigned'))} · ${esc(t('due'))} <strong>${esc(fmtDate(a.due_date))}</strong>${a.equipment ? ` · ${esc(a.equipment)}` : ''}${a.meeting_title ? ` · ${esc(t('raisedIn'))} ${esc(fmtDate(a.meeting_date))}` : ''}</p>
+          <button class="btn ghost sm fu-link" type="button" data-linked="${a.id}">${icon('plus')}${esc(t('linkedAction'))}</button>
         </div>
         <div class="fu-btns">
           <button class="btn fu-done" type="button" data-do="done" data-id="${a.id}">${icon('done')}${esc(t('btnDone'))}</button>
@@ -453,7 +454,7 @@ export async function renderRun(id) {
         <main id="main" class="run-main">${it ? `<div class="row" style="justify-content:space-between;align-items:flex-start;gap:var(--s4)">
             <h1 class="run-h">${idx + 1}. ${esc(it.title)}</h1>
             <div class="row"><span class="item-timer num" id="itemTimer" role="timer" aria-live="off"></span><button class="btn icon-btn" type="button" id="prevItem" aria-label="${esc(t('previous'))}" ${idx <= 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn icon-btn" type="button" id="nextItem" aria-label="${esc(t('next'))}" ${idx >= data.agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button></div></div>
-          ${it.is_followup ? followupCards() : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
+          ${it.is_followup ? followupCards() + `<div class="fu-extra">${itemContent(it)}</div>` : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
       </div><div class="sr" id="timerSay" aria-live="assertive"></div></div>`;
     lastZone = '';
     tick();
@@ -471,8 +472,14 @@ export async function renderRun(id) {
     });
     bindActionCards($app, refresh);
     $app.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => review(b.dataset.id, b.dataset.do)));
+    $app.querySelectorAll('[data-linked]').forEach((b) => (b.onclick = (e) => {
+      e.stopPropagation();
+      const a = followup.find((x) => x.id === b.dataset.linked);
+      actionDialog({ projectId: data.m.project_id, meetingId: id, agendaItemId: current, onSaved: refresh,
+        prefill: { description: `${t('followOn', { r: a.ref })} `, owner_id: a.owner_id, equipment: a.equipment, priority: a.priority, type: a.type } });
+    }));
     $app.querySelectorAll('[data-fu]').forEach((c) => c.addEventListener('click', () => { focusIdx = Number(c.dataset.idx); markFocus(); }));
-    if (!it || it.is_followup) return;
+    if (!it) return;
     const notes = document.getElementById('notes');
     let nt;
     notes.oninput = () => {
@@ -617,7 +624,7 @@ export async function renderRun(id) {
       if (k === 'o') return review(a.id, 'open');
       if (k === 'x') return review(a.id, 'cancelled');
     }
-    if (k === 'n' && it && !it.is_followup) return document.getElementById('runAddAct')?.click();
+    if (k === 'n' && it) return document.getElementById('runAddAct')?.click();
     if (k === 'pagedown' || k === 'arrowright') { e.preventDefault(); return step(1); }
     if (k === 'pageup' || k === 'arrowleft') { e.preventDefault(); return step(-1); }
   }

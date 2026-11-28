@@ -95,6 +95,7 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  linkedAction: 'New linked action', followOn: 'Follow-on to {r}:',
   // timekeeper
   itemElapsed: '{t} elapsed', timeLeft: '{t} left', timeLeftWarn: 'Last minute · {t} left', timeOver: '+{t} over time',
   sayWarn: 'One minute left for {item}.', sayOver: 'Time is up for {item}.',
@@ -152,6 +153,7 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  linkedAction: 'Nouvelle action liée', followOn: 'Suite de {r} :',
   itemElapsed: '{t} écoulées', timeLeft: '{t} restantes', timeLeftWarn: 'Dernière minute · {t}', timeOver: '+{t} de dépassement',
   sayWarn: 'Plus qu’une minute pour {item}.', sayOver: 'Temps écoulé pour {item}.',
   plannedTotal: '{p} min prévues', expectedEnd: 'fin estimée {t}', vsPlan: '+{n} min sur le plan',

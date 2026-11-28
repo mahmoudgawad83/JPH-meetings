@@ -179,18 +179,19 @@ export async function actionDialog(opts = {}) {
   const ownerOpts = (pid, cur) => [['', t('unassigned')], ...members.map((m) => [m.id, m.full_name || m.username])]
     .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
   const opt = (list, cur, lbl) => list.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(lbl(v))}</option>`).join('');
-  const sapOn = (a?.type || 'internal') === 'sap';
+  const pre = opts.prefill || {}; // e.g. a follow-on action from a reviewed one
+  const sapOn = (a?.type || pre.type || 'internal') === 'sap';
 
   const details = editable ? `
     ${!a && projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
-    <label class="field"><span class="lbl">${esc(t('description'))}</span><textarea class="input" name="description" rows="3">${esc(a?.description || '')}</textarea></label>
+    <label class="field"><span class="lbl">${esc(t('description'))}</span><textarea class="input" name="description" rows="3">${esc(a?.description || pre.description || '')}</textarea></label>
     <div class="form-grid three">
-      <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id)}</select></label>
+      <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id || pre.owner_id)}</select></label>
       <label class="field"><span class="lbl">${esc(t('due'))}</span><input class="input" type="date" name="due_date" value="${esc(a?.due_date || '')}"></label>
-      <label class="field"><span class="lbl">${esc(t('priority'))}</span><select class="input" name="priority">${opt(PRIORITIES, a?.priority || 'medium', prioLabel)}</select></label>
+      <label class="field"><span class="lbl">${esc(t('priority'))}</span><select class="input" name="priority">${opt(PRIORITIES, a?.priority || pre.priority || 'medium', prioLabel)}</select></label>
     </div>
     <div class="form-grid two">
-      <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>
+      <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>
       <fieldset><legend>${esc(t('type'))}</legend><div class="seg" role="radiogroup">
         <label><input type="radio" name="type" value="internal" ${!sapOn ? 'checked' : ''}><span>${esc(t('typeInternal'))}</span></label>
         <label><input type="radio" name="type" value="sap" ${sapOn ? 'checked' : ''}><span>${icon('sap')}SAP</span></label></div></fieldset>
@@ -239,6 +240,7 @@ export async function actionDialog(opts = {}) {
     </div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
     const sapBox = d.querySelector('.sap-box');
+    if (!a && el.description) setTimeout(() => { el.description.focus(); el.description.setSelectionRange(el.description.value.length, el.description.value.length); }, 30);
     d.querySelectorAll('[name=type]').forEach((r) => (r.onchange = () => { sapBox.hidden = el.type.value !== 'sap'; if (el.type.value === 'sap' && !el.sap_short_text.value) el.sap_short_text.value = el.description.value.slice(0, 40); count(); }));
     const stc = d.querySelector('#stCount');
     const count = () => { if (stc && el.sap_short_text) stc.textContent = `(${el.sap_short_text.value.length}/40)`; };
@@ -256,6 +258,7 @@ export async function actionDialog(opts = {}) {
     });
     f.onsubmit = (e) => {
       e.preventDefault();
+      if (editable && el.type?.value === 'sap' && !el.sap_short_text.value.trim()) el.sap_short_text.value = el.description.value.trim().slice(0, 40);
       if (editable && !validate(f, {
         description: (v) => (v ? '' : t('required')),
         sap_short_text: (v) => (el.type?.value === 'sap' && !v ? t('required') : ''),

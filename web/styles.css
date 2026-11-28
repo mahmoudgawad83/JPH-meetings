@@ -397,3 +397,6 @@ kbd { font: 600 12px/1 Inter, sans-serif; border: 1px solid rgba(255,255,255,.6)
 .ag-over { color: var(--st-late-fg); font-weight: 700; }
 .run-agenda button[aria-current="step"] .ag-over { color: var(--st-late-fg); }
 @media (max-width: 1099px) { .run-h + .row { flex-wrap: wrap; } }
+/* Follow-up item: new actions, decisions and notes below the review cards */
+.fu-extra { margin-top: var(--s6); padding-top: var(--s5); border-top: 2px solid var(--border); }
+.fu-link { margin-top: var(--s2); padding: 0 var(--s2); color: var(--primary-press); font-size: 15px; }
