@@ -14,7 +14,7 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
 - Equipment / functional location = free text
 - Username + password accounts created by the admin, no SSO
 - Same platform as JPH Housekeeping: GitHub Pages + Supabase + GitHub Actions + Brevo
-- Separate Supabase project from Housekeeping; same Brevo account as Housekeeping, with its own sender ("meetings") and API key
+- Separate Supabase project from Housekeeping; same Brevo account and the same sender address ("cleaning") as Housekeeping, with its own sender name (Admin › Settings) and its own API key
 - Reminder time, weekly summary day/time, sender name: Admin › Settings
 - Design: UI UX Pro Max skill data → `design-system/MASTER.md`. LIGHT THEME ONLY, no dark colours.
 - Pushes go straight to `main` (GitHub Pages deploys from it)

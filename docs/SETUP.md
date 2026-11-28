@@ -17,8 +17,8 @@ All services below have free plans. Each step says **who** does it.
 ## 2. E-mail: Brevo (admin, ~5 min)
 1. Use the **existing Brevo account** (the one Housekeeping uses) — or a new one if you prefer.
    The free plan's 300 e-mails/day are shared between the apps of one account (Meetings ≈ 60–100/day).
-2. **Senders, domains & dedicated IPs → Senders → Add a sender**: a "meetings" address (next to the
-   "cleaning" one); confirm the verification e-mail.
+2. **Sender address:** use the **same verified address as Housekeeping** ("cleaning") — nothing to add in Brevo.
+   Recipients see the app's own sender name (Admin › Settings › Sender name, default "JPH Meetings").
 3. **SMTP & API → API keys → Generate a new API key** named "jph-meetings" — a separate key from Housekeeping's,
    so each app can be switched off on its own (keep it secret, step 3).
 
@@ -35,7 +35,7 @@ Repository → **Settings → Pages → Source: GitHub Actions** (done).
 
 | Variable | Value |
 |---|---|
-| `EMAIL_FROM` | the verified sender address |
+| `EMAIL_FROM` | the verified sender address (the same "cleaning" address as Housekeeping) |
 | `APP_URL` | `https://mahmoudgawad83.github.io/JPH-meetings/` (link in the e-mails) |
 
 **Instant minutes + hourly timer** (recommended — GitHub's own hourly schedule can be late):
