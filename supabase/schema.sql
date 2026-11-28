@@ -659,3 +659,6 @@ end $$;
 drop trigger if exists meetings_queue_minutes on public.meetings;
 create trigger meetings_queue_minutes after update of status on public.meetings
 for each row execute function public.queue_minutes_email();
+
+-- Make the API (PostgREST) see new tables and columns right away.
+notify pgrst, 'reload schema';
