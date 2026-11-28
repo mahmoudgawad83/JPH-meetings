@@ -29,7 +29,8 @@ const { values: args } = parseArgs({ options: {
 } });
 const DRY = args['dry-run'];
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
-if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) { console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY'); process.exit(1); }
+// Not set up yet (GitHub secrets missing): stop quietly instead of failing every hour.
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) { console.log('E-mail job not set up yet: add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (docs/SETUP.md).'); process.exit(0); }
 const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 const log = (...a) => console.log(new Date().toISOString(), ...a);
