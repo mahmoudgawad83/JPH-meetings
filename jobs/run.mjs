@@ -85,10 +85,11 @@ async function minutesEmail(req) {
   const doc = drawMinutesPdf(new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }), M, await logoDataUrl());
   const pdf = Buffer.from(doc.output('arraybuffer'));
   const fileName = `MOM_${M.title.replace(/[^A-Za-z0-9]+/g, '_')}_${dmy(m.starts_at, TZ).split('/').reverse().join('-')}.pdf`;
-  // Everyone invited (with an e-mail), the chair, the minutes taker, guests and the series' extra recipients.
+  // Everyone invited (with an e-mail), the chair, the minutes taker, whoever created / closed the meeting or
+  // asked for this e-mail, guests and the series' extra recipients.
   const to = [
     ...data.attendance.map((a) => people[a.user_id]).filter((x) => x?.active !== false),
-    people[m.chair_id], people[m.prepared_by],
+    people[m.chair_id], people[m.prepared_by], people[m.created_by], people[m.closed_by], people[req.created_by],
     ...data.guests.map((g) => ({ email: g.email, name: g.name })),
     ...(series?.external_recipients || []),
   ].filter(Boolean).map((x) => ({ email: x.email, name: x.full_name || x.name || '' }));
