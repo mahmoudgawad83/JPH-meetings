@@ -38,7 +38,7 @@ For the e-mail build, **Settings → Secrets and variables → Actions**:
 
 ## 4. Connect the app (Claude does this)
 `web/config.js` gets the Project URL and publishable key; pushing to `main` publishes the app at
-`https://mahmoudgawad83.github.io/jph-meetings/`.
+`https://mahmoudgawad83.github.io/JPH-meetings/`.
 
 ## 5. First use
 1. Open the app link, sign in with the admin login.
