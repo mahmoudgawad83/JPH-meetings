@@ -2,3 +2,5 @@ node_modules/
 jobs/out/
 .env
 *.local
+supabase/test-account.sql
+supabase/test-account-remove.sql
