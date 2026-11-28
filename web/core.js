@@ -234,7 +234,45 @@ export function bindShell() {
   bindLang();
   $app.querySelectorAll('[data-act=logout]').forEach((b) => (b.onclick = () => sb.auth.signOut()));
 }
-export function render(active, content) { $app.innerHTML = shell(active, content); bindShell(); window.scrollTo(0, 0); }
+export function render(active, content) {
+  const y = window.scrollY;
+  $app.innerHTML = shell(active, content); bindShell();
+  window.scrollTo(0, state.keepScroll ? y : 0); // a live refresh keeps the reader's place
+  state.keepScroll = false;
+  markLive();
+}
+
+// ───────── Real-time: refresh the current screen when its data changes (Supabase Realtime) ─────────
+// The callback waits while someone is typing or a dialog is open, so nothing they are doing is lost.
+let liveChannel = null, liveFn = null, liveTimer = null, liveOk = false;
+export function live(tables, onChange) {
+  stopLive();
+  if (!sb) return;
+  liveFn = onChange;
+  liveChannel = sb.channel(`live-${Math.random().toString(36).slice(2)}`);
+  for (const table of tables) liveChannel.on('postgres_changes', { event: '*', schema: 'public', table }, () => { clearTimeout(liveTimer); liveTimer = setTimeout(runLive, 700); });
+  liveChannel.subscribe((status) => { liveOk = status === 'SUBSCRIBED'; markLive(); });
+}
+function runLive() {
+  if (!liveFn) return;
+  const a = document.activeElement;
+  const busyTyping = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $app.contains(a);
+  if (document.querySelector('dialog[open]') || busyTyping) { liveTimer = setTimeout(runLive, 1500); return; }
+  state.keepScroll = true;
+  Promise.resolve(liveFn()).catch((e) => console.warn(e)).finally(() => { state.keepScroll = false; });
+}
+export function stopLive() {
+  clearTimeout(liveTimer); liveFn = null; liveOk = false;
+  if (liveChannel) { sb.removeChannel(liveChannel); liveChannel = null; }
+  markLive();
+}
+function markLive() {
+  let el = document.getElementById('liveDot');
+  if (!el) { el = document.createElement('div'); el.id = 'liveDot'; el.className = 'live-dot'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.hidden = !liveOk;
+  el.innerHTML = `<span aria-hidden="true"></span>${esc(t('liveOn'))}`;
+  el.title = t('liveHint');
+}
 
 // ───────── Dialogs ─────────
 export function openDialog(html, onReady, cls = '') {

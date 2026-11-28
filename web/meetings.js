@@ -8,6 +8,7 @@ import {
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
 import { kpiGrid, loadKpis } from './kpis.js';
+import { live } from './core.js';
 
 const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
 const mtgBadge = (m) => `<span class="badge mtg-${m.status}">${icon(MTG_ICON[m.status])}${esc(t(`mtg_${m.status}`))}</span>`;
@@ -37,6 +38,7 @@ export async function renderMeetings(params) {
   x = tab === 'upcoming'
     ? x.or(`status.eq.in_progress,and(status.eq.planned,starts_at.gte.${since.toISOString()})`).order('starts_at', { ascending: true }).limit(100)
     : x.or(`status.eq.closed,starts_at.lt.${since.toISOString()}`).neq('status', 'in_progress').order('starts_at', { ascending: false }).limit(100);
+  live(['meetings'], () => renderMeetings(params));
   const rows = await q(x);
   const list = document.getElementById('mlist');
   if (!list) return; // the user already moved to another page
@@ -321,6 +323,7 @@ export async function renderMeeting(id) {
     </form>`);
 
   const reload = () => renderMeeting(id);
+  live(['meetings', 'agenda_items', 'attendance', 'decisions', 'actions', 'action_updates', 'meeting_guests', 'email_requests', 'kpi_values'], reload);
   bindActionCards($app, reload);
   document.getElementById('addAct')?.addEventListener('click', () => actionDialog({ projectId: m.project_id, meetingId: m.id, onSaved: reload }));
   const mb = document.getElementById('minBtn'), mm = document.getElementById('minMenu');
@@ -730,6 +733,7 @@ export async function renderRun(id) {
     if (k === 'pageup' || k === 'arrowleft') { e.preventDefault(); return step(-1); }
   }
   document.addEventListener('keydown', onKey);
+  live(['meetings', 'agenda_items', 'attendance', 'decisions', 'actions', 'action_updates', 'meeting_guests'], refresh);
   const started = new Date(data.m.started_at || Date.now()).getTime();
   runTimer = setInterval(() => {
     if (leaving || !document.body.classList.contains('run-mode')) { clearInterval(runTimer); return; }

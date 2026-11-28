@@ -3,7 +3,7 @@
 import { t, locale } from './i18n.js';
 import { kpiStatus } from './mom.js';
 import {
-  sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead,
+  sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead, live,
   canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate,
 } from './core.js';
 
@@ -231,6 +231,7 @@ export async function renderKpis(params) {
     <div class="row" style="justify-content:flex-end;margin-bottom:var(--s2)"><button class="btn ghost sm" type="button" id="asTable" aria-pressed="false">${icon('actions')}${esc(t('viewTable'))}</button></div>
     <section id="kpiCharts" class="kpi-charts"></section>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`}`);
   if (!pid) return;
+  live(['kpi_values', 'project_kpis'], () => renderKpis(params));
   const go = (p, d) => { history.replaceState(null, '', `#/kpis?project=${p}&day=${d}`); renderKpis(new URLSearchParams(`project=${p}&day=${d}`)); };
   document.getElementById('kp')?.addEventListener('change', (e) => go(Number(e.target.value), day));
   document.getElementById('kd').addEventListener('change', (e) => e.target.value && go(pid, e.target.value));
@@ -289,4 +290,62 @@ export async function dashboardKpis(box, projectIds) {
           <span class="kt-val num" data-count="${v?.value ?? ''}">${esc(fmtKpi(k, v?.value))}</span>
           <span class="kt-foot">${kpiBadge(st)}${old ? `<span class="small muted">${esc(fmtDate(v.day))}</span>` : ''}${!v ? `<span class="small muted">${esc(t('kpiNoValue'))}</span>` : ''}</span></a>`; }).join('')}</div>`).join('')}`;
   countUp(box);
+}
+
+// ───────── Dashboard charts: actions per project, overdue by owner, opened vs closed per week ─────────
+export async function dashboardCharts(box, projectIds) {
+  if (!projectIds.length) { box.innerHTML = ''; return; }
+  const since = addDays(today(), -56);
+  const rows = await q(sb.from('actions_view').select('id, project_id, project_code, status, overdue, owner_name, created_at, closed_at').in('project_id', projectIds).limit(5000));
+  const monthAgo = addDays(today(), -30);
+  const byProject = projectIds.map((pid) => {
+    const r = rows.filter((a) => a.project_id === pid);
+    return { code: projectById(pid)?.code || '?', late: r.filter((a) => a.overdue).length,
+      open: r.filter((a) => ['open', 'in_progress'].includes(a.status) && !a.overdue).length,
+      closed: r.filter((a) => a.status === 'done' && a.closed_at && a.closed_at.slice(0, 10) >= monthAgo).length };
+  });
+  const owners = Object.entries(rows.filter((a) => a.overdue).reduce((m, a) => { const k = a.owner_name || t('unassigned'); m[k] = (m[k] || 0) + 1; return m; }, {}))
+    .sort((a, b) => b[1] - a[1]).slice(0, 10);
+  // weeks: Monday-based buckets for the last 8 weeks
+  const monday = (d) => { const x = new Date(`${d}T12:00:00`); const wd = (x.getDay() + 6) % 7; x.setDate(x.getDate() - wd); return x.toISOString().slice(0, 10); };
+  const weeks = Array.from({ length: 8 }, (_, i) => monday(addDays(today(), -7 * (7 - i))));
+  const opened = weeks.map((w) => rows.filter((a) => a.created_at && monday(a.created_at.slice(0, 10)) === w).length);
+  const closed = weeks.map((w) => rows.filter((a) => a.status === 'done' && a.closed_at && monday(a.closed_at.slice(0, 10)) === w).length);
+  const wLabel = (w) => new Date(`${w}T12:00:00`).toLocaleDateString(locale(), { day: '2-digit', month: 'short' });
+  let tableMode = false;
+  const draw = async () => {
+    destroyCharts();
+    box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2 class="section-title">${esc(t('chartsTitle'))}</h2>
+        <button class="btn ghost sm" type="button" id="dashTable" aria-pressed="${tableMode}">${icon(tableMode ? 'chart' : 'actions')}${esc(t(tableMode ? 'viewCharts' : 'viewTable'))}</button></div>
+      <div class="dash-charts">
+        <figure class="card kpi-chart"><figcaption><strong>${esc(t('chartByProject'))}</strong><span class="small muted">${esc(t('chartByProjectSub'))}</span></figcaption>
+          ${tableMode ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('project'))}</th><th>${esc(t('overdue'))}</th><th>${esc(t('chartOpenOnTime'))}</th><th>${esc(t('chartClosed30'))}</th></tr></thead><tbody>${byProject.map((x) => `<tr><td>${esc(x.code)}</td><td class="num">${x.late}</td><td class="num">${x.open}</td><td class="num">${x.closed}</td></tr>`).join('')}</tbody></table></div>`
+            : `<div class="chart-box" style="height:${Math.max(150, 46 * byProject.length + 70)}px"><canvas role="img" aria-label="${esc(t('chartByProject'))}"></canvas></div>`}</figure>
+        <figure class="card kpi-chart"><figcaption><strong>${esc(t('chartOverdueOwner'))}</strong><span class="small muted">${esc(t('chartTop10'))}</span></figcaption>
+          ${!owners.length ? `<p class="muted small">${esc(t('chartNoOverdue'))}</p>` : tableMode ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('owner'))}</th><th>${esc(t('overdue'))}</th></tr></thead><tbody>${owners.map(([o, n]) => `<tr><td>${esc(o)}</td><td class="num">${n}</td></tr>`).join('')}</tbody></table></div>`
+            : `<div class="chart-box" style="height:${Math.max(150, 34 * owners.length + 50)}px"><canvas role="img" aria-label="${esc(t('chartOverdueOwner'))}"></canvas></div>`}</figure>
+        <figure class="card kpi-chart wide"><figcaption><strong>${esc(t('chartFlow'))}</strong><span class="small muted">${esc(t('chartFlowSub'))}</span></figcaption>
+          ${tableMode ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('chartWeekOf'))}</th><th>${esc(t('chartOpened'))}</th><th>${esc(t('chartClosedW'))}</th></tr></thead><tbody>${weeks.map((w, i) => `<tr><td>${esc(wLabel(w))}</td><td class="num">${opened[i]}</td><td class="num">${closed[i]}</td></tr>`).join('')}</tbody></table></div>`
+            : `<div class="chart-box tall"><canvas role="img" aria-label="${esc(t('chartFlow'))}"></canvas></div>`}</figure>
+      </div>`;
+    box.querySelector('#dashTable').onclick = () => { tableMode = !tableMode; draw(); };
+    if (tableMode) return;
+    const C = await chartLib();
+    const cv = box.querySelectorAll('canvas');
+    const barOpts = (stacked, legend) => ({
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: legend, position: 'top', align: 'start', labels: { boxWidth: 12, boxHeight: 12, useBorderRadius: true, borderRadius: 3 } }, tooltip: { mode: 'index', intersect: false } },
+      scales: { x: { stacked, beginAtZero: true, ticks: { precision: 0 }, grid: { color: SERIES.grid } }, y: { stacked, grid: { display: false } } },
+    });
+    const bar = (label, data, color) => ({ label, data, backgroundColor: color, borderColor: '#fff', borderWidth: { right: 2 }, borderSkipped: false, borderRadius: 4, barThickness: 22 });
+    track(new C(cv[0], { type: 'bar', options: barOpts(true, true), data: { labels: byProject.map((x) => x.code), datasets: [
+      bar(t('overdue'), byProject.map((x) => x.late), SERIES.late), bar(t('chartOpenOnTime'), byProject.map((x) => x.open), SERIES.blue), bar(t('chartClosed30'), byProject.map((x) => x.closed), SERIES.aqua)] } }));
+    if (owners.length) track(new C(cv[1], { type: 'bar', options: barOpts(false, false), data: { labels: owners.map(([o]) => o), datasets: [bar(t('overdue'), owners.map(([, n]) => n), SERIES.late)] } }));
+    const line = (label, data, color) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2, tension: 0.25, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 2 });
+    track(new C(cv[owners.length ? 2 : 1], { type: 'line', data: { labels: weeks.map(wLabel), datasets: [line(t('chartOpened'), opened, SERIES.blue), line(t('chartClosedW'), closed, SERIES.orange)] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'top', align: 'start', labels: { boxWidth: 12, boxHeight: 12, useBorderRadius: true, borderRadius: 3 } } },
+        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: SERIES.grid } } } } }));
+  };
+  await draw();
 }

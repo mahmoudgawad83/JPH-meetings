@@ -7,7 +7,8 @@ import {
 } from './core.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
-import { renderKpis, dashboardKpis, kpiSetupDialog, destroyCharts } from './kpis.js';
+import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
+import { live, stopLive } from './core.js';
 
 const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
@@ -52,6 +53,7 @@ async function route() {
   const params = new URLSearchParams(qs);
   document.body.classList.remove('run-mode');
   destroyCharts();
+  stopLive();
   try {
     if (page === 'meetings' && sub === 'series') return await renderSeries();
     if (page === 'meetings') return await renderMeetings(params);
@@ -128,7 +130,8 @@ async function renderDashboard() {
     <div class="dash-grid">
       <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress">${esc(t('seeAll'))}</a></div><div id="myActions" class="stack-sm"><p class="muted">…</p></div></section>
       <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="stack-sm"><p class="muted">…</p></div></section>
-    </div>`);
+    </div>
+    <section id="dashCharts"></section>`);
   const ps = document.getElementById('projSel');
   if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
 
@@ -159,8 +162,10 @@ async function renderDashboard() {
       <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')} · ${esc(fmtDateTime(m.starts_at))}${m.location ? ` · ${esc(m.location)}` : ''}</span></span>
       ${m.status === 'in_progress' ? `<span class="badge live">${esc(t('mtg_in_progress'))}</span>` : ''}</a>`).join('')
     : `<div class="card flat empty small">${icon('calendar')}<p>${esc(t('noUpcoming'))}</p></div>`;
+  live(['actions', 'meetings', 'kpi_values', 'project_kpis'], renderDashboard);
   await kpis;
   await dashboardKpis(document.getElementById('dashKpis'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
+  await dashboardCharts(document.getElementById('dashCharts'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
 }
 
 // ───────── My account ─────────

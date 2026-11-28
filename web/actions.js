@@ -6,6 +6,7 @@ import {
   fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES,
 } from './core.js';
 import { exportActions } from './exports.js';
+import { live } from './core.js';
 
 const OPEN = ['open', 'in_progress'];
 const FILTER_KEYS = ['q', 'project', 'owner', 'status', 'priority', 'type', 'sap_state', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting'];
@@ -144,6 +145,7 @@ export async function renderActions(params) {
     if (!rows.length) return toast(t('noActionsMatch'), true);
     busy(eb, async () => { await exportActions(rows, b.dataset.fmt, describeFilters(f)); toast(t('exported', { n: rows.length })); }, t('preparing'));
   }));
+  live(['actions', 'action_updates'], load);
   await load();
 }
 

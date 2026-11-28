@@ -52,3 +52,10 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
   `reminder:<date>:<user>`), weekly summary (`weekly:<ISO week>`). Brevo via `jobs/lib/email.mjs`. HTML in
   `jobs/lib/mail.mjs`, texts in `web/i18n.js` (`mail*`). PostgREST bulk inserts set missing keys to null: give every row
   the same fields.
+- KPIs: `project_kpis` (≤ 20 active per project, trigger `kpis_limit`) + `kpi_values` (one per KPI per day). Status rule
+  `kpiStatus` in `web/mom.js` (shared). UI in `web/kpis.js` (setup dialog, entry grid, KPI page, dashboard tiles + charts).
+  "KPIs of the day" agenda item (`agenda_items.is_kpi`, series option `include_kpis`). Charts: Chart.js 4.4.6 from jsDelivr,
+  colours validated with the dataviz skill (blue #257de0, orange #f47230, aqua #00b894, late #c2410c), every chart has a
+  "View as table" toggle. Documents write KPI targets as "min/max" (PDF fonts lack ≥ ≤).
+- Real-time: `live(tables, refresh)` in `core.js` (Supabase Realtime postgres_changes; tables are in the
+  `supabase_realtime` publication via schema.sql). Refresh waits while the user types or a dialog is open; keeps scroll.

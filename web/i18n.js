@@ -96,6 +96,11 @@ const T = {
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
   // KPIs
+  chartsTitle: 'Trends', chartByProject: 'Actions per project', chartByProjectSub: 'overdue, open on time, closed in the last 30 days',
+  chartOpenOnTime: 'Open on time', chartClosed30: 'Closed (30 days)', chartOverdueOwner: 'Overdue actions by owner', chartTop10: 'top 10',
+  chartNoOverdue: 'No overdue actions. Well done!', chartFlow: 'Opened vs closed per week', chartFlowSub: 'last 8 weeks', chartWeekOf: 'Week of',
+  chartOpened: 'Opened', chartClosedW: 'Closed',
+  liveOn: 'Live', liveHint: 'This screen updates by itself when someone else changes something.',
   kpiValue: 'Value', mailKpiLast: 'Latest', mailKpiAvg: '7-day average', kpis: 'KPIs', kpisIntro: 'Daily key figures per project, filled in during the daily meeting.', kpiSetup: 'Define KPIs',
   kpiSetupHelp: 'Up to {n} active KPIs per project. Status: on target when the value reaches the target; "watch" up to the warning threshold; off target beyond it.',
   addKpi: 'Add KPI', kpiCount: '{n} / {max} active', noKpis: 'No KPIs defined for this project yet.', kpiNamePh: 'e.g. Availability, MTTR, PM compliance',
@@ -197,6 +202,11 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  chartsTitle: 'Tendances', chartByProject: 'Actions par projet', chartByProjectSub: 'en retard, ouvertes dans les délais, clôturées sur 30 jours',
+  chartOpenOnTime: 'Ouvertes dans les délais', chartClosed30: 'Clôturées (30 j)', chartOverdueOwner: 'Actions en retard par responsable', chartTop10: '10 premiers',
+  chartNoOverdue: 'Aucune action en retard. Bravo !', chartFlow: 'Ouvertes vs clôturées par semaine', chartFlowSub: '8 dernières semaines', chartWeekOf: 'Semaine du',
+  chartOpened: 'Ouvertes', chartClosedW: 'Clôturées',
+  liveOn: 'En direct', liveHint: 'Cet écran se met à jour tout seul quand quelqu’un d’autre modifie quelque chose.',
   kpiValue: 'Valeur', mailKpiLast: 'Dernière', mailKpiAvg: 'Moyenne 7 j', kpis: 'KPI', kpisIntro: 'Indicateurs quotidiens par projet, saisis pendant la réunion quotidienne.', kpiSetup: 'Définir les KPI',
   kpiSetupHelp: 'Jusqu’à {n} KPI actifs par projet. Statut : conforme quand la valeur atteint l’objectif ; « à surveiller » jusqu’au seuil d’alerte ; hors objectif au-delà.',
   addKpi: 'Ajouter un KPI', kpiCount: '{n} / {max} actifs', noKpis: 'Aucun KPI défini pour ce projet.', kpiNamePh: 'ex. Disponibilité, MTTR, Respect du préventif',

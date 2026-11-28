@@ -26,4 +26,6 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ Minutes in the JESA MOM template (objective, attendance with guests, discussion, action items, next meeting)
 - ✅ Exports: action plan as Excel, CSV, PDF, Word; minutes as PDF, Word (made in the browser)
 - ✅ E-mails: minutes with the MOM PDF on close, daily reminder per person, weekly summary (Admin › E-mails log)
-- ⏳ Next: dashboard charts, SAP queue for planners
+- ✅ Daily KPIs per project (≤ 20): set up, entered in the daily meeting, trends, dashboard, minutes, weekly e-mail
+- ✅ Real-time screens, dashboard charts
+- ⏳ Next: SAP queue for planners
