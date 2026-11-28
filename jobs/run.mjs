@@ -28,6 +28,8 @@ const { values: args } = parseArgs({ options: {
   force: { type: 'string' }, request: { type: 'string' }, 'dry-run': { type: 'boolean', default: false },
 } });
 const DRY = args['dry-run'];
+// The request number comes from Supabase (email-timer.sql); anything that is not a number is ignored.
+const REQUEST = /^\d+$/.test(String(args.request ?? '').trim()) ? Number(String(args.request).trim()) : null;
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 // Not set up yet (GitHub secrets missing): stop quietly instead of failing every hour.
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) { console.log('E-mail job not set up yet: add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (docs/SETUP.md).'); process.exit(0); }
@@ -47,7 +49,8 @@ const loc = zonedParts(now, TZ);
 const today = loc.ymd;
 const nowMin = loc.hh * 60 + loc.mm;
 const daysLate = (due) => Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${due}T12:00:00Z`)) / 864e5);
-log(`Local ${today} ${loc.hh}:${String(loc.mm).padStart(2, '0')} (${TZ}); email=${emailEnabled} dry=${DRY}`);
+log(`Local ${today} ${loc.hh}:${String(loc.mm).padStart(2, '0')} (${TZ}); email=${emailEnabled} dry=${DRY} request=${REQUEST ?? '-'} force=${args.force || '-'}`);
+if (args.request !== undefined && REQUEST === null) log(`Ignoring request value "${args.request}" (not a number): normal run.`);
 if (!emailEnabled && !DRY) log('E-mail is not configured (EMAIL_API_KEY / EMAIL_FROM): nothing will be sent.');
 
 async function deliver({ kind, related, to, subject, html, attachments = [], replyTo }) {
@@ -114,7 +117,7 @@ async function minutesEmail(req) {
 }
 async function processMinutes() {
   let qy = sb.from('email_requests').select('*').eq('kind', 'minutes').order('created_at').limit(20);
-  qy = args.request ? qy.eq('id', Number(args.request)) : qy.eq('status', 'queued');
+  qy = REQUEST ? qy.eq('id', REQUEST) : qy.eq('status', 'queued');
   for (const req of must(await qy)) {
     try { await minutesEmail(req); }
     catch (e) {
@@ -189,5 +192,5 @@ async function weekly() {
 }
 
 await processMinutes();
-if (!args.request) { await reminders(); await weekly(); }
+if (!REQUEST) { await reminders(); await weekly(); }
 log('done');

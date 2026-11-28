@@ -39,9 +39,11 @@ jobs:
           APP_URL: ${{ vars.APP_URL }}
         run: |
           ARGS=()
-          if [ -n "${{ inputs.request }}" ]; then ARGS+=(--request "${{ inputs.request }}"); fi
+          REQ="$(echo '${{ inputs.request }}' | tr -dc '0-9')"
+          if [ -n "$REQ" ]; then ARGS+=(--request "$REQ"); fi
           if [ -n "${{ inputs.force }}" ] && [ "${{ inputs.force }}" != "normal" ]; then ARGS+=(--force "${{ inputs.force }}"); fi
           if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS+=(--dry-run); fi
+          echo "Arguments: ${ARGS[*]:-(none)}"
           node run.mjs "${ARGS[@]}"
       - if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@v4
