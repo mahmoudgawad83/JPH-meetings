@@ -382,3 +382,18 @@ kbd { font: 600 12px/1 Inter, sans-serif; border: 1px solid rgba(255,255,255,.6)
 @media (max-width: 899px) { .filters.collapsed { display: none; } }
 @media (min-width: 900px) { .phone-only-flex { display: none; } }
 @media (min-width: 900px) { .filters { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* ───────── Timekeeper (meeting mode) ───────── */
+.run-time { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
+.run-plan { font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.plan-late { color: var(--st-late-fg); font-weight: 700; }
+.item-timer { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: 999px; font-size: 20px; font-weight: 700; white-space: nowrap; margin-inline-end: var(--s2); border: 2px solid transparent; }
+.item-timer .icon { width: 22px; height: 22px; }
+.item-timer.t-ok, .item-timer.t-free { background: var(--primary-soft); color: var(--primary-press); }
+.item-timer.t-warn { background: #FEF3C7; color: #92400E; border-color: #F59E0B; }
+.item-timer.t-over { background: var(--st-late-bg); color: var(--st-late-fg); border-color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .item-timer.t-warn { animation: pulse 2s ease-in-out infinite; } }
+@keyframes pulse { 50% { border-color: transparent; } }
+.ag-over { color: var(--st-late-fg); font-weight: 700; }
+.run-agenda button[aria-current="step"] .ag-over { color: var(--st-late-fg); }
+@media (max-width: 1099px) { .run-h + .row { flex-wrap: wrap; } }

@@ -3,7 +3,7 @@ import { t, getLang, LANGS, LANG_NAMES } from './i18n.js';
 import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers, EMAIL_RE,
-  fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
+  fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
 } from './core.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
@@ -212,6 +212,7 @@ export async function renderMeeting(id) {
   const reviewedIds = new Set(reviews.map((r) => r.action_id));
   const present = attendance.filter((a) => a.status === 'present').length;
   const totalMin = agenda.reduce((s, i) => s + (i.duration_min || 0), 0);
+  const totalAct = agenda.reduce((s, i) => s + (i.actual_seconds || 0), 0);
 
   render('meetings', `<div class="page-head"><div>
       <a class="small back-link" href="#/meetings">${icon('back')}${esc(t('meetings'))}</a>
@@ -226,11 +227,11 @@ export async function renderMeeting(id) {
       </div></div>
     <div class="meeting-grid">
       <section class="card stack">
-        <div class="row" style="justify-content:space-between"><h2>${esc(t('agenda'))}</h2><span class="small muted num">${totalMin ? t('totalMin', { n: totalMin }) : ''}</span></div>
+        <div class="row" style="justify-content:space-between"><h2>${esc(t('agenda'))}</h2><span class="small muted num">${totalMin ? t('totalMin', { n: totalMin }) : ''}${totalAct ? ` · ${esc(t('actualShort', { t: fmtDur(totalAct) }))}` : ''}</span></div>
         <ol class="agenda-list">${agenda.map((it, i) => `<li data-item="${it.id}">
           <span class="agenda-no num">${i + 1}</span>
           <span class="grow"><strong>${esc(it.title)}</strong>${it.is_followup ? ` <span class="badge">${icon('history')}${esc(t('auto'))}</span>` : ''}
-            <span class="small muted" style="display:block">${it.duration_min ? `${it.duration_min} min` : ''}${it.presenter_id ? `${it.duration_min ? ' · ' : ''}${esc(personName(it.presenter_id))}` : ''}</span>
+            <span class="small muted" style="display:block">${it.duration_min ? `${it.duration_min} min` : ''}${it.actual_seconds ? `${it.duration_min ? ' · ' : ''}<span class="${it.duration_min && it.actual_seconds > it.duration_min * 60 ? 'ag-over' : ''}">${esc(t('actualShort', { t: fmtDur(it.actual_seconds) }))}</span>` : ''}${it.presenter_id ? `${it.duration_min || it.actual_seconds ? ' · ' : ''}${esc(personName(it.presenter_id))}` : ''}</span>
             ${it.notes ? `<span class="notes small">${esc(it.notes)}</span>` : ''}</span>
           ${editable ? `<span class="row" style="gap:2px">
             <button class="btn ghost icon-btn sm" type="button" data-up="${it.id}" aria-label="${esc(t('moveUp'))}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
@@ -366,13 +367,43 @@ export async function renderRun(id) {
     rows.forEach((a) => { if (!order.has(a.id)) order.set(a.id, order.size); });
     return rows.sort((a, b) => order.get(a.id) - order.get(b.id));
   };
-  let current = sessionStorageGet(`run-${id}`) || data.agenda[0]?.id;
-  if (!data.agenda.some((x) => x.id === current)) current = data.agenda[0]?.id;
+  // Timekeeper: the running item and since when are stored on the meeting, so a reload or an exit keeps the time.
+  const has = (x) => x && data.agenda.some((a) => a.id === x);
+  let current = has(data.m.current_item_id) ? data.m.current_item_id : (has(sessionStorageGet(`run-${id}`)) ? sessionStorageGet(`run-${id}`) : data.agenda[0]?.id);
+  let since = current === data.m.current_item_id && data.m.current_item_since ? new Date(data.m.current_item_since).getTime() : Date.now();
+  let leaving = false, lastZone = '';
   let focusIdx = 0;
   document.body.classList.add('run-mode');
+  const itemById = (x) => data.agenda.find((a) => a.id === x);
+  const itemSecs = (it) => (it?.actual_seconds || 0) + (it && it.id === current && since ? (Date.now() - since) / 1000 : 0);
+  async function saveTiming(prev) {
+    const ops = [sb.from('meetings').update({ current_item_id: current || null, current_item_since: since ? new Date(since).toISOString() : null }).eq('id', id)];
+    if (prev) ops.push(sb.from('agenda_items').update({ actual_seconds: prev.actual_seconds }).eq('id', prev.id));
+    const err = (await Promise.all(ops)).find((r) => r.error)?.error;
+    if (err) { setSaved(t('notSaved')); fail(err); }
+  }
+  // Add the running time to the current item; then either start the next item or pause.
+  function banking() {
+    const it = itemById(current);
+    if (it && since) it.actual_seconds = (it.actual_seconds || 0) + Math.round((Date.now() - since) / 1000);
+    return it;
+  }
+  async function pauseTiming() { if (!since) return; const it = banking(); since = null; await saveTiming(it); }
+  // Leaving meeting mode by any route (Exit, menu, browser back) pauses the item timer.
+  const onLeave = () => {
+    if (location.hash.startsWith(`#/run/${id}`)) return;
+    window.removeEventListener('hashchange', onLeave); leaving = true; pauseTiming().catch(fail);
+  };
+  window.addEventListener('hashchange', onLeave);
+  if (current && (data.m.current_item_id !== current || !data.m.current_item_since)) saveTiming(null).catch(fail);
 
   const reviewedNow = () => new Set(data.reviews.map((r) => r.action_id));
-  const refresh = async () => { data = await loadMeeting(id); followup = stable(await loadFollowup(data.m)); draw(); };
+  const refresh = async () => {
+    const banked = new Map(data.agenda.map((x) => [x.id, x.actual_seconds || 0]));
+    data = await loadMeeting(id);
+    data.agenda.forEach((x) => { x.actual_seconds = Math.max(x.actual_seconds || 0, banked.get(x.id) || 0); }); // a save may still be on its way
+    followup = stable(await loadFollowup(data.m)); draw();
+  };
   const setSaved = (txt = t('saved')) => { const s = document.getElementById('savedInd'); if (s) { s.textContent = txt; s.classList.toggle('pending', txt !== t('saved')); } };
 
   function followupCards() {
@@ -411,19 +442,21 @@ export async function renderRun(id) {
     $app.innerHTML = `<div class="run">
       <header class="run-top">
         <div class="grow"><strong class="run-title">${esc(data.m.title)}</strong><span class="run-meta">${esc(data.project?.code || '')} · ${esc(fmtDateLong(data.m.starts_at))}</span></div>
-        <span class="run-clock num" id="clock" title="${esc(t('elapsed'))}">${icon('clock')}<span>00:00</span></span>
+        <div class="run-time"><span class="run-clock num" id="clock" title="${esc(t('elapsed'))}">${icon('clock')}<span>00:00</span></span><span class="run-plan" id="planInfo"></span></div>
         <span class="run-saved" id="savedInd" role="status">${esc(t('saved'))}</span>
         <button class="btn" type="button" id="attBtn">${icon('users')}${esc(t('attendance'))} <span class="num">${present}</span></button>
         <button class="btn primary" type="button" id="closeBtn">${icon('stop')}${esc(t('closeMeeting'))}</button>
-        <a class="btn ghost" href="#/meeting/${id}">${icon('close')}${esc(t('exit'))}</a>
+        <button class="btn ghost" type="button" id="exitBtn">${icon('close')}${esc(t('exit'))}</button>
       </header>
       <div class="run-body">
-        <nav class="run-agenda" aria-label="${esc(t('agenda'))}"><ol>${data.agenda.map((x, i) => `<li><button type="button" data-goto="${x.id}" ${x.id === it?.id ? 'aria-current="step"' : ''}><span class="agenda-no num">${i + 1}</span><span class="grow">${esc(x.title)}</span>${x.duration_min ? `<span class="small muted num">${x.duration_min}′</span>` : ''}</button></li>`).join('')}</ol></nav>
+        <nav class="run-agenda" aria-label="${esc(t('agenda'))}"><ol>${data.agenda.map((x, i) => `<li><button type="button" data-goto="${x.id}" ${x.id === it?.id ? 'aria-current="step"' : ''}><span class="agenda-no num">${i + 1}</span><span class="grow">${esc(x.title)}</span>${agendaTime(x, x.id === it?.id)}</button></li>`).join('')}</ol></nav>
         <main id="main" class="run-main">${it ? `<div class="row" style="justify-content:space-between;align-items:flex-start;gap:var(--s4)">
             <h1 class="run-h">${idx + 1}. ${esc(it.title)}</h1>
-            <div class="row"><button class="btn icon-btn" type="button" id="prevItem" aria-label="${esc(t('previous'))}" ${idx <= 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn icon-btn" type="button" id="nextItem" aria-label="${esc(t('next'))}" ${idx >= data.agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button></div></div>
+            <div class="row"><span class="item-timer num" id="itemTimer" role="timer" aria-live="off"></span><button class="btn icon-btn" type="button" id="prevItem" aria-label="${esc(t('previous'))}" ${idx <= 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn icon-btn" type="button" id="nextItem" aria-label="${esc(t('next'))}" ${idx >= data.agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button></div></div>
           ${it.is_followup ? followupCards() : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
-      </div></div>`;
+      </div><div class="sr" id="timerSay" aria-live="assertive"></div></div>`;
+    lastZone = '';
+    tick();
     bindRun(it);
   }
   function bindRun(it) {
@@ -432,6 +465,10 @@ export async function renderRun(id) {
     document.getElementById('nextItem')?.addEventListener('click', () => step(1));
     document.getElementById('attBtn').onclick = () => attendanceDialog();
     document.getElementById('closeBtn').onclick = () => closeMeeting();
+    document.getElementById('exitBtn').onclick = (e) => busy(e.currentTarget, async () => {
+      window.removeEventListener('hashchange', onLeave); leaving = true;
+      await pauseTiming(); location.hash = `#/meeting/${id}`;
+    });
     bindActionCards($app, refresh);
     $app.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => review(b.dataset.id, b.dataset.do)));
     $app.querySelectorAll('[data-fu]').forEach((c) => c.addEventListener('click', () => { focusIdx = Number(c.dataset.idx); markFocus(); }));
@@ -454,7 +491,55 @@ export async function renderRun(id) {
     };
     $app.querySelectorAll('[data-del-dec]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('decisions').delete().eq('id', b.dataset.delDec); if (error) fail(error); else refresh(); }));
   }
-  function go(itemId) { current = itemId; focusIdx = 0; sessionStorageSet(`run-${id}`, itemId); draw(); }
+  function go(itemId) {
+    if (itemId === current) return;
+    const prev = banking();
+    current = itemId; since = Date.now(); focusIdx = 0; sessionStorageSet(`run-${id}`, itemId);
+    draw(); saveTiming(prev).catch(fail);
+  }
+  function agendaTime(x, isCurrent) {
+    const act = isCurrent ? 0 : x.actual_seconds || 0;
+    if (!act) return x.duration_min ? `<span class="small muted num">${x.duration_min}′</span>` : '';
+    const over = x.duration_min && act > x.duration_min * 60;
+    return `<span class="small num ${over ? 'ag-over' : 'muted'}" title="${esc(x.duration_min ? t('plannedActual', { p: x.duration_min, a: fmtDur(act) }) : t('actualShort', { t: fmtDur(act) }))}">${fmtDur(act)}${x.duration_min ? ` / ${x.duration_min}′` : ''}</span>`;
+  }
+  // Every second: item countdown (with 1-minute warning and overrun), total elapsed vs plan, expected end.
+  function tick() {
+    const it = itemById(current);
+    const el = document.getElementById('itemTimer');
+    if (el && it) {
+      const used = itemSecs(it), plan = (it.duration_min || 0) * 60;
+      let zone = 'free', txt = t('itemElapsed', { t: fmtDur(used) });
+      if (plan) {
+        const left = plan - used, warnAt = Math.min(60, plan * 0.25);
+        if (left < 0) { zone = 'over'; txt = t('timeOver', { t: fmtDur(-left) }); }
+        else if (left <= warnAt) { zone = 'warn'; txt = t('timeLeftWarn', { t: fmtDur(left) }); }
+        else { zone = 'ok'; txt = t('timeLeft', { t: fmtDur(left) }); }
+      }
+      el.className = `item-timer num t-${zone}`;
+      el.innerHTML = `${icon(zone === 'over' ? 'late' : 'clock')}<span>${esc(txt)}</span>`;
+      if (zone !== lastZone) {
+        if (lastZone && (zone === 'warn' || zone === 'over')) document.getElementById('timerSay').textContent = t(zone === 'warn' ? 'sayWarn' : 'sayOver', { item: it.title });
+        lastZone = zone;
+      }
+    }
+    const clock = document.querySelector('#clock span');
+    if (clock) clock.textContent = fmtDur((Date.now() - started) / 1000);
+    const pi = document.getElementById('planInfo');
+    if (pi) {
+      const planned = data.agenda.reduce((a, x) => a + (x.duration_min || 0), 0) * 60;
+      if (!planned) { pi.textContent = ''; return; }
+      const idx = data.agenda.findIndex((x) => x.id === current);
+      const remaining = data.agenda.reduce((a, x, i) => {
+        const p = (x.duration_min || 0) * 60;
+        if (i < idx && x.actual_seconds) return a; // already discussed
+        return a + Math.max(p - itemSecs(x), 0);  // current, next, or skipped items still to do
+      }, 0);
+      const end = new Date(Date.now() + remaining * 1000);
+      const late = Math.round((end - (started + planned * 1000)) / 60000);
+      pi.innerHTML = `<span>${esc(t('plannedTotal', { p: Math.round(planned / 60) }))}</span> · <span>${esc(t('expectedEnd', { t: fmtTime(end.toISOString()) }))}</span>${late > 0 ? ` <span class="plan-late">${esc(t('vsPlan', { n: late }))}</span>` : ''}`;
+    }
+  }
   function step(dir) { const i = data.agenda.findIndex((x) => x.id === current) + dir; if (i >= 0 && i < data.agenda.length) go(data.agenda[i].id); }
   function markFocus() {
     $app.querySelectorAll('.fu-card').forEach((c) => c.classList.toggle('focused', Number(c.dataset.idx) === focusIdx));
@@ -512,7 +597,9 @@ export async function renderRun(id) {
     const left = followup.filter((a) => !rv.has(a.id)).length;
     const msg = left ? t('confirmCloseLeft', { n: left }) : t('confirmClose');
     if (!(await confirmDialog(msg, t('closeMeeting')))) return;
-    const { error } = await sb.from('meetings').update({ status: 'closed', closed_at: new Date().toISOString(), closed_by: state.profile.id }).eq('id', id);
+    window.removeEventListener('hashchange', onLeave); leaving = true;
+    await pauseTiming();
+    const { error } = await sb.from('meetings').update({ status: 'closed', closed_at: new Date().toISOString(), closed_by: state.profile.id, current_item_id: null, current_item_since: null }).eq('id', id);
     if (error) return fail(error);
     clearInterval(runTimer); document.removeEventListener('keydown', onKey);
     toast(t('meetingClosed')); location.hash = `#/meeting/${id}`;
@@ -535,12 +622,10 @@ export async function renderRun(id) {
     if (k === 'pageup' || k === 'arrowleft') { e.preventDefault(); return step(-1); }
   }
   document.addEventListener('keydown', onKey);
-  const started = new Date(data.m.started_at || Date.now());
+  const started = new Date(data.m.started_at || Date.now()).getTime();
   runTimer = setInterval(() => {
-    const el = document.querySelector('#clock span');
-    if (!el || !document.body.classList.contains('run-mode')) { clearInterval(runTimer); return; }
-    const s = Math.max(0, Math.floor((Date.now() - started) / 1000));
-    el.textContent = `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ''}${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+    if (leaving || !document.body.classList.contains('run-mode')) { clearInterval(runTimer); return; }
+    tick();
   }, 1000);
   draw();
 }

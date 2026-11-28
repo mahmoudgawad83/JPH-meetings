@@ -75,6 +75,11 @@ export const fmtDateLong = (iso) => new Date(iso).toLocaleDateString(locale(), {
 export const fmtTime = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 export const fmtDateTime = (iso) => `${fmtDate(iso)} · ${fmtTime(iso)}`;
 export const daysLate = (due) => Math.round((new Date(`${today()}T12:00:00`) - new Date(`${due}T12:00:00`)) / 864e5);
+// 75 → "01:15", 3725 → "1:02:05"
+export function fmtDur(sec) {
+  const s = Math.max(0, Math.round(sec)), h = Math.floor(s / 3600);
+  return `${h ? `${h}:` : ''}${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+}
 export const toLocalInput = (iso) => { const d = new Date(iso); return `${isoDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 export const STATUSES = ['open', 'in_progress', 'done', 'cancelled'];

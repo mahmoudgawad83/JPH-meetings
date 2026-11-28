@@ -509,3 +509,9 @@ create or replace view public.action_updates_view with (security_invoker = true)
   select u.*, p.full_name as user_name
   from public.action_updates u left join public.profiles p on p.id = u.user_id;
 grant select on public.action_updates_view to authenticated;
+
+-- ───────────────────────── Build 3: timekeeper ─────────────────────────
+-- Time actually spent per agenda item, and which item is running since when (survives reloads and exits).
+alter table public.agenda_items add column if not exists actual_seconds int not null default 0 check (actual_seconds >= 0);
+alter table public.meetings add column if not exists current_item_id uuid references public.agenda_items(id) on delete set null;
+alter table public.meetings add column if not exists current_item_since timestamptz;

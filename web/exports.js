@@ -2,7 +2,7 @@
 // Libraries are loaded on demand from jsDelivr, only when someone exports.
 import { t, getLang } from './i18n.js';
 import {
-  loadScript, saveBlob, fileStamp, slug, fmtDate, fmtDateLong, fmtTime, fmtDateTime, today, daysLate,
+  fmtDur, loadScript, saveBlob, fileStamp, slug, fmtDate, fmtDateLong, fmtTime, fmtDateTime, today, daysLate,
   statusLabel, prioLabel, personName, state,
 } from './core.js';
 
@@ -222,6 +222,10 @@ function minutesModel(data) {
     present: byStatus('present'), absent: byStatus('absent'), excused: byStatus('excused'),
     agenda, decisions, raised, fu, notes: m.notes,
     itemTitle: (id) => agenda.find((x) => x.id === id)?.title || '',
+    timing: (it) => {
+      if (!it.actual_seconds) return it.duration_min ? ` (${it.duration_min} min)` : '';
+      return ` (${it.duration_min ? t('plannedActual', { p: it.duration_min, a: fmtDur(it.actual_seconds) }) : t('actualShort', { t: fmtDur(it.actual_seconds) })})`;
+    },
   };
 }
 
@@ -257,7 +261,7 @@ async function minutesPdf(M, name) {
 
   h2(t('agenda'));
   M.agenda.forEach((it, i) => {
-    para(`${i + 1}. ${it.title}${it.duration_min ? ` (${it.duration_min} min)` : ''}`, { bold: true });
+    para(`${i + 1}. ${it.title}${M.timing(it)}`, { bold: true });
     if (it.notes) para(it.notes, { indent: 5 });
   });
   if (M.notes) { y += 1; para(M.notes); }
@@ -305,7 +309,7 @@ async function minutesDocx(M, name) {
     ...(M.excused.length ? [P(`${t('att_excused')} (${M.excused.length}): ${M.excused.join(', ')}`)] : []),
     ...(M.absent.length ? [P(`${t('att_absent')} (${M.absent.length}): ${M.absent.join(', ')}`)] : []),
     H(t('agenda')),
-    ...M.agenda.flatMap((it, i) => [P(`${i + 1}. ${it.title}${it.duration_min ? ` (${it.duration_min} min)` : ''}`, { bold: true }), ...(it.notes ? it.notes.split('\n').map((l) => P(l, { indent: true })) : [])]),
+    ...M.agenda.flatMap((it, i) => [P(`${i + 1}. ${it.title}${M.timing(it)}`, { bold: true }), ...(it.notes ? it.notes.split('\n').map((l) => P(l, { indent: true })) : [])]),
     ...(M.notes ? [P(M.notes)] : []),
     H(`${t('decisions')} (${M.decisions.length})`),
     ...(M.decisions.length ? M.decisions.map((d, i) => P(`${i + 1}. ${d.text}`)) : [P('—')]),

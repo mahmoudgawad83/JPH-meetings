@@ -95,6 +95,11 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  // timekeeper
+  itemElapsed: '{t} elapsed', timeLeft: '{t} left', timeLeftWarn: 'Last minute · {t} left', timeOver: '+{t} over time',
+  sayWarn: 'One minute left for {item}.', sayOver: 'Time is up for {item}.',
+  plannedTotal: '{p} min planned', expectedEnd: 'expected end {t}', vsPlan: '+{n} min vs plan',
+  plannedActual: '{p} min planned · {a} actual', actualShort: '{t} actual',
   skip: 'Skip to content', signingIn: 'Signing in…', keyFigures: 'Key figures', seeAll: 'See all',
   upcomingMeetings: 'Upcoming meetings', noUpcoming: 'No upcoming meetings.', noPast: 'No past meetings.', noOpenMine: 'You have no open actions. Well done!',
   close: 'Close', confirm: 'Confirm', pleaseConfirm: 'Please confirm', delete: 'Delete', deleted: 'Deleted', done: 'Done',
@@ -147,6 +152,10 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  itemElapsed: '{t} écoulées', timeLeft: '{t} restantes', timeLeftWarn: 'Dernière minute · {t}', timeOver: '+{t} de dépassement',
+  sayWarn: 'Plus qu’une minute pour {item}.', sayOver: 'Temps écoulé pour {item}.',
+  plannedTotal: '{p} min prévues', expectedEnd: 'fin estimée {t}', vsPlan: '+{n} min sur le plan',
+  plannedActual: '{p} min prévues · {a} réel', actualShort: '{t} réel',
   skip: 'Aller au contenu', signingIn: 'Connexion…', keyFigures: 'Chiffres clés', seeAll: 'Tout voir',
   upcomingMeetings: 'Prochaines réunions', noUpcoming: 'Aucune réunion à venir.', noPast: 'Aucune réunion passée.', noOpenMine: "Vous n'avez aucune action ouverte. Bravo !",
   close: 'Fermer', confirm: 'Confirmer', pleaseConfirm: 'Confirmation', delete: 'Supprimer', deleted: 'Supprimé', done: 'Terminé',

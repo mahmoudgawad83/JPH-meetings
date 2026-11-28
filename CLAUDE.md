@@ -38,3 +38,6 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
 - Any change to `supabase/schema.sql` must be re-run by the admin in the Supabase SQL Editor (safe to re-run).
 - Testing: local Postgres + a small PostgREST-like stand-in (not in the repo) + Playwright; CDNs are not
   reachable from the build session, so libraries are served from local npm copies during tests.
+- Timekeeper: `agenda_items.actual_seconds` holds banked time; `meetings.current_item_id` / `current_item_since`
+  hold the running item (null since = paused). Time is banked when changing item, on Exit (any navigation
+  away from `#/run/…`) and on close. Countdown warns in the last minute (or last 25 % for short items).

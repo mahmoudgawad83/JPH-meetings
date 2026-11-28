@@ -20,6 +20,8 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ App: login, English/French, dashboard KPIs, Admin › Projects / Users / Settings, My account
 - ✅ Meetings: series with agenda template and usual attendees, meeting page (agenda, attendance),
   meeting mode for the projector (follow-up of open actions, notes, decisions, new actions, close)
+- ✅ Timekeeper in meeting mode: per-item countdown, last-minute warning, overrun, expected end;
+  actual time per item kept (reload / exit safe) and shown on the meeting page and in the minutes
 - ✅ Actions: list with filters kept in the link, action dialog with status, comment and history
 - ✅ Exports: action plan as Excel, CSV, PDF, Word; minutes as PDF, Word (made in the browser)
 - ⏳ Next: e-mails (minutes, daily reminder, weekly summary), dashboard charts, SAP queue for planners
