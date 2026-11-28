@@ -38,6 +38,7 @@ export async function renderMeetings(params) {
     : x.or(`status.eq.closed,starts_at.lt.${since.toISOString()}`).neq('status', 'in_progress').order('starts_at', { ascending: false }).limit(100);
   const rows = await q(x);
   const list = document.getElementById('mlist');
+  if (!list) return; // the user already moved to another page
   if (!rows.length) { list.innerHTML = `<div class="card empty">${icon('calendar')}<p>${esc(t(tab === 'upcoming' ? 'noUpcoming' : 'noPast'))}</p>${canCreate && tab === 'upcoming' ? `<button class="btn primary" type="button" id="newMeeting2" style="margin-top:var(--s3)">${icon('plus')}${esc(t('newMeeting'))}</button>` : ''}</div>`; document.getElementById('newMeeting2')?.addEventListener('click', () => newMeetingDialog(pf)); return; }
   let lastDay = '';
   list.innerHTML = rows.map((m) => {
