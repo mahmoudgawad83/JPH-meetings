@@ -660,5 +660,96 @@ drop trigger if exists meetings_queue_minutes on public.meetings;
 create trigger meetings_queue_minutes after update of status on public.meetings
 for each row execute function public.queue_minutes_email();
 
+
+-- ───────────────────────── Build 6: daily KPIs + real-time ─────────────────────────
+-- Up to 20 active KPIs per project, defined in the settings; one value per KPI per day.
+create table if not exists public.project_kpis (
+  id uuid primary key default gen_random_uuid(),
+  project_id int not null references public.projects(id) on delete cascade,
+  position int not null default 0,
+  name text not null check (length(trim(name)) > 0),
+  unit text not null default '',
+  target numeric,
+  direction text not null default 'higher' check (direction in ('higher','lower')),  -- which way is better
+  warn numeric,                      -- amber up to here, red beyond (optional)
+  decimals int not null default 1 check (decimals between 0 and 4),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create index if not exists project_kpis_project on public.project_kpis (project_id, position);
+
+create table if not exists public.kpi_values (
+  kpi_id uuid not null references public.project_kpis(id) on delete cascade,
+  day date not null,
+  value numeric,
+  comment text not null default '',
+  meeting_id uuid references public.meetings(id) on delete set null,
+  entered_by uuid default auth.uid() references public.profiles(id),
+  entered_at timestamptz not null default now(),
+  primary key (kpi_id, day)
+);
+create index if not exists kpi_values_day on public.kpi_values (day);
+
+create or replace function public.kpi_project(p_kpi uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select project_id from project_kpis where id = p_kpi;
+$$;
+grant execute on function public.kpi_project(uuid) to authenticated;
+
+-- At most 20 active KPIs per project.
+create or replace function public.kpis_limit() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.active and (select count(*) from project_kpis where project_id = new.project_id and active and id <> new.id) >= 20 then
+    raise exception 'KPI_LIMIT';
+  end if;
+  return new;
+end $$;
+drop trigger if exists project_kpis_limit on public.project_kpis;
+create trigger project_kpis_limit before insert or update on public.project_kpis
+for each row execute function public.kpis_limit();
+
+-- Who entered a value, and when (kept up to date on corrections).
+create or replace function public.kpi_values_stamp() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.entered_by := coalesce(auth.uid(), new.entered_by); new.entered_at := now();
+  return new;
+end $$;
+drop trigger if exists kpi_values_stamp on public.kpi_values;
+create trigger kpi_values_stamp before insert or update on public.kpi_values
+for each row execute function public.kpi_values_stamp();
+
+alter table public.project_kpis enable row level security;
+alter table public.kpi_values enable row level security;
+drop policy if exists kpis_read on public.project_kpis;
+drop policy if exists kpis_write on public.project_kpis;
+drop policy if exists kpi_values_read on public.kpi_values;
+drop policy if exists kpi_values_write on public.kpi_values;
+create policy kpis_read on public.project_kpis for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy kpis_write on public.project_kpis for all to authenticated using (public.can_manage(project_id)) with check (public.can_manage(project_id));
+create policy kpi_values_read on public.kpi_values for select to authenticated using (public.kpi_project(kpi_id) in (select public.my_project_ids()));
+create policy kpi_values_write on public.kpi_values for all to authenticated using (public.can_manage(public.kpi_project(kpi_id))) with check (public.can_manage(public.kpi_project(kpi_id)));
+grant select, insert, update, delete on public.project_kpis, public.kpi_values to authenticated;
+grant all on public.project_kpis, public.kpi_values to service_role;
+
+-- "KPIs of the day" agenda item, added to new meetings of series that track KPIs.
+alter table public.agenda_items add column if not exists is_kpi boolean not null default false;
+alter table public.meeting_series add column if not exists include_kpis boolean not null default true;
+
+-- Real-time: the app listens to changes on these tables (Supabase Realtime; access rules still apply).
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['actions','action_updates','meetings','agenda_items','attendance','decisions',
+                             'meeting_guests','kpi_values','project_kpis','email_requests'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
 -- Make the API (PostgREST) see new tables and columns right away.
 notify pgrst, 'reload schema';

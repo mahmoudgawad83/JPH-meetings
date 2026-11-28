@@ -7,6 +7,7 @@ import {
 } from './core.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
+import { renderKpis, dashboardKpis, kpiSetupDialog, destroyCharts } from './kpis.js';
 
 const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
@@ -50,12 +51,14 @@ async function route() {
   const [, page, sub] = path.split('/');
   const params = new URLSearchParams(qs);
   document.body.classList.remove('run-mode');
+  destroyCharts();
   try {
     if (page === 'meetings' && sub === 'series') return await renderSeries();
     if (page === 'meetings') return await renderMeetings(params);
     if (page === 'meeting' && sub) return await renderMeeting(sub);
     if (page === 'run' && sub) return await renderRun(sub);
     if (page === 'actions') return await renderActions(params, path === lastPath);
+    if (page === 'kpis') return await renderKpis(params);
     if (page === 'me') return renderMe();
     if (page === 'admin' && isAdmin()) return await renderAdmin(sub || 'projects');
     return await renderDashboard();
@@ -120,6 +123,7 @@ async function renderDashboard() {
     ['sap', 'sap', t('sapQueue'), `#/actions?type=sap&sap_state=pending${pq}`],
   ];
   render('dashboard', head + `
+    <section id="dashKpis" hidden></section>
     <section class="kpis" aria-label="${esc(t('keyFigures'))}">${tiles.map(([k, ic, lbl, href]) => `<a class="kpi${k === 'late' ? ' late' : ''}" href="${href}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></a>`).join('')}</section>
     <div class="dash-grid">
       <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress">${esc(t('seeAll'))}</a></div><div id="myActions" class="stack-sm"><p class="muted">…</p></div></section>
@@ -156,6 +160,7 @@ async function renderDashboard() {
       ${m.status === 'in_progress' ? `<span class="badge live">${esc(t('mtg_in_progress'))}</span>` : ''}</a>`).join('')
     : `<div class="card flat empty small">${icon('calendar')}<p>${esc(t('noUpcoming'))}</p></div>`;
   await kpis;
+  await dashboardKpis(document.getElementById('dashKpis'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
 }
 
 // ───────── My account ─────────
@@ -224,10 +229,11 @@ async function adminProjects(pane) {
       ${state.projects.map((p) => `<tr><td class="num"><strong>${esc(p.code)}</strong></td><td>${esc(p.name)}</td>
         <td class="small">${count(p.id)} <span class="muted">· ${esc(t('roleChair'))} ${count(p.id, 'chair')} · ${esc(t('rolePlanner'))} ${count(p.id, 'planner')}</span></td>
         <td>${p.active ? `<span class="badge">${icon('done')}${esc(t('active'))}</span>` : `<span class="badge off">${esc(t('inactive'))}</span>`}</td>
-        <td style="text-align:end"><button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button></td></tr>`).join('')}
+        <td style="text-align:end" class="nowrap"><button class="btn sm" data-kpis="${p.id}">${icon('chart')}${esc(t('kpis'))}</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button></td></tr>`).join('')}
     </tbody></table></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noResults'))}</p></div>`}`;
   pane.querySelector('#addProj').onclick = () => projectDialog(null, pane);
   pane.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => projectDialog(state.projects.find((p) => p.id === Number(b.dataset.edit)), pane)));
+  pane.querySelectorAll('[data-kpis]').forEach((b) => (b.onclick = () => kpiSetupDialog(Number(b.dataset.kpis), () => adminProjects(pane))));
 }
 
 function projectDialog(p, pane) {

@@ -95,6 +95,17 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  // KPIs
+  kpis: 'KPIs', kpisIntro: 'Daily key figures per project, filled in during the daily meeting.', kpiSetup: 'Define KPIs',
+  kpiSetupHelp: 'Up to {n} active KPIs per project. Status: on target when the value reaches the target; "watch" up to the warning threshold; off target beyond it.',
+  addKpi: 'Add KPI', kpiCount: '{n} / {max} active', noKpis: 'No KPIs defined for this project yet.', kpiNamePh: 'e.g. Availability, MTTR, PM compliance',
+  kpiUnit: 'Unit', kpiBetter: 'Better when', kpiHigher: 'Higher', kpiLower: 'Lower', kpiTarget: 'Target', kpiWarn: 'Warning threshold',
+  kpiDecimals: 'Decimals', kpiNameRequired: 'KPI {n} needs a name.', KPI_LIMIT: 'A project can have at most 20 active KPIs.',
+  kst_good: 'On target', kst_warn: 'Watch', kst_bad: 'Off target', kst_none: 'No target',
+  kpiNoTarget: 'No target', kpiPrev: 'previous', kpiCommentPh: 'Comment (optional)', day: 'Day', kpiTrends: 'Last 30 days',
+  viewTable: 'View as table', viewCharts: 'View as charts', kpiChartLabel: 'Trend of {k} over 30 days', kpisToday: 'KPIs today',
+  kpiNoValue: 'no value yet', kpiItem: 'KPIs of the day', includeKpis: 'Add "KPIs of the day" to the agenda (when the project has KPIs)',
+  addKpiItem: 'Add "KPIs of the day"',
   // e-mails
   mailFooter: 'Sent automatically by JPH Meetings. Reply to this e-mail to reach the person who prepared it.',
   mailFooterAuto: 'Sent automatically by JPH Meetings.',
@@ -186,6 +197,16 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  kpis: 'KPI', kpisIntro: 'Indicateurs quotidiens par projet, saisis pendant la réunion quotidienne.', kpiSetup: 'Définir les KPI',
+  kpiSetupHelp: 'Jusqu’à {n} KPI actifs par projet. Statut : conforme quand la valeur atteint l’objectif ; « à surveiller » jusqu’au seuil d’alerte ; hors objectif au-delà.',
+  addKpi: 'Ajouter un KPI', kpiCount: '{n} / {max} actifs', noKpis: 'Aucun KPI défini pour ce projet.', kpiNamePh: 'ex. Disponibilité, MTTR, Respect du préventif',
+  kpiUnit: 'Unité', kpiBetter: 'Meilleur si', kpiHigher: 'Plus élevé', kpiLower: 'Plus bas', kpiTarget: 'Objectif', kpiWarn: 'Seuil d’alerte',
+  kpiDecimals: 'Décimales', kpiNameRequired: 'Le KPI {n} doit avoir un nom.', KPI_LIMIT: 'Un projet peut avoir au maximum 20 KPI actifs.',
+  kst_good: 'Conforme', kst_warn: 'À surveiller', kst_bad: 'Hors objectif', kst_none: 'Sans objectif',
+  kpiNoTarget: 'Sans objectif', kpiPrev: 'précédent', kpiCommentPh: 'Commentaire (facultatif)', day: 'Jour', kpiTrends: '30 derniers jours',
+  viewTable: 'Voir en tableau', viewCharts: 'Voir en graphiques', kpiChartLabel: 'Évolution de {k} sur 30 jours', kpisToday: 'KPI du jour',
+  kpiNoValue: 'pas encore de valeur', kpiItem: 'KPI du jour', includeKpis: 'Ajouter « KPI du jour » à l’ordre du jour (si le projet a des KPI)',
+  addKpiItem: 'Ajouter « KPI du jour »',
   mailFooter: 'Envoyé automatiquement par JPH Réunions. Répondez à cet e-mail pour joindre la personne qui l’a préparé.',
   mailFooterAuto: 'Envoyé automatiquement par JPH Réunions.',
   mailMinutesSubject: '[{code}] Compte rendu – {title} – {date}', mailMinutesIntro: 'Veuillez trouver le compte rendu de « {title} » du {date}.',

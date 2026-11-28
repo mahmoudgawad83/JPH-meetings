@@ -7,6 +7,7 @@ import {
 } from './core.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
+import { kpiGrid, loadKpis } from './kpis.js';
 
 const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
 const mtgBadge = (m) => `<span class="badge mtg-${m.status}">${icon(MTG_ICON[m.status])}${esc(t(`mtg_${m.status}`))}</span>`;
@@ -60,8 +61,10 @@ async function createMeeting({ project_id, series, title, starts_at, location, c
   }).select('*').single());
   const lang = series?.language || getLang();
   // Every row must carry the same fields: in a multi-row insert Supabase sets a missing field to null, not its default.
-  const items = [{ meeting_id: m.id, position: 0, title: t('followupItem', {}, lang), is_followup: true, duration_min: 10 },
-    ...(series?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 1, title: it.title, is_followup: false, duration_min: it.duration_min ?? null }))];
+  const withKpis = (series?.include_kpis ?? true) && (await loadKpis(project_id)).length > 0;
+  const items = [{ meeting_id: m.id, position: 0, title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 },
+    ...(withKpis ? [{ meeting_id: m.id, position: 1, title: t('kpiItem', {}, lang), is_followup: false, is_kpi: true, duration_min: 5 }] : []),
+    ...(series?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 2, title: it.title, is_followup: false, is_kpi: false, duration_min: it.duration_min ?? null }))];
   await q(sb.from('agenda_items').insert(items).select('id'));
   const att = [...new Set(series?.default_attendees || [])].map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }));
   if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
@@ -167,6 +170,7 @@ async function seriesDialog(s) {
     <label class="field"><span class="lbl">${esc(t('defaultObjective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px">${esc(s?.default_objective || '')}</textarea></label>
     <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
+    <label class="check"><input type="checkbox" name="include_kpis" ${s?.include_kpis ?? true ? 'checked' : ''}><span>${esc(t('includeKpis'))}</span></label>
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
@@ -185,7 +189,7 @@ async function seriesDialog(s) {
           language: el.language.value, default_location: el.default_location.value.trim(), agenda_template: tpl,
           default_attendees: [...f.querySelectorAll('[name=att]:checked')].map((c) => c.value),
           external_recipients: emails().map((email) => ({ email })),
-          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value),
+          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked,
         };
         if (s) { row.active = el.active.checked; await q(sb.from('meeting_series').update(row).eq('id', s.id).select('id')); }
         else await q(sb.from('meeting_series').insert({ ...row, project_id: pid }).select('id'));
@@ -265,7 +269,7 @@ export async function renderMeeting(id) {
         <div class="row" style="justify-content:space-between"><h2>${esc(t('agenda'))}</h2><span class="small muted num">${totalMin ? t('totalMin', { n: totalMin }) : ''}${totalAct ? ` · ${esc(t('actualShort', { t: fmtDur(totalAct) }))}` : ''}</span></div>
         <ol class="agenda-list">${agenda.map((it, i) => `<li data-item="${it.id}">
           <span class="agenda-no num">${i + 1}</span>
-          <span class="grow"><strong>${esc(it.title)}</strong>${it.is_followup ? ` <span class="badge">${icon('history')}${esc(t('auto'))}</span>` : ''}
+          <span class="grow"><strong>${esc(it.title)}</strong>${it.is_followup ? ` <span class="badge">${icon('history')}${esc(t('auto'))}</span>` : ''}${it.is_kpi ? ` <span class="badge">${icon('chart')}KPI</span>` : ''}
             <span class="small muted" style="display:block">${it.duration_min ? `${it.duration_min} min` : ''}${it.actual_seconds ? `${it.duration_min ? ' · ' : ''}<span class="${it.duration_min && it.actual_seconds > it.duration_min * 60 ? 'ag-over' : ''}">${esc(t('actualShort', { t: fmtDur(it.actual_seconds) }))}</span>` : ''}${it.presenter_id ? `${it.duration_min || it.actual_seconds ? ' · ' : ''}${esc(personName(it.presenter_id))}` : ''}</span>
             ${it.notes ? `<span class="notes small">${esc(it.notes)}</span>` : ''}</span>
           ${editable ? `<span class="row" style="gap:2px">
@@ -277,6 +281,7 @@ export async function renderMeeting(id) {
         ${editable ? `<form class="row wrap" id="addItem" novalidate><label class="field grow" style="min-width:200px"><span class="sr">${esc(t('newItem'))}</span><input class="input" name="title" placeholder="${esc(t('newItemPh'))}"></label>
           <label class="field" style="width:110px"><span class="sr">${esc(t('durationMin'))}</span><input class="input" type="number" min="0" max="600" name="duration_min" placeholder="min"></label>
           <button class="btn" type="submit">${icon('plus')}${esc(t('add'))}</button></form>` : ''}
+        ${editable && !agenda.some((x) => x.is_kpi) ? `<button class="btn ghost sm" type="button" id="addKpiItem" hidden>${icon('chart')}${esc(t('addKpiItem'))}</button>` : ''}
         ${m.notes ? `<div><h3 class="small muted">${esc(t('generalNotes'))}</h3><p class="notes">${esc(m.notes)}</p></div>` : ''}
       </section>
       <section class="card stack">
@@ -377,6 +382,14 @@ export async function renderMeeting(id) {
     const { error } = await sb.from('agenda_items').delete().eq('id', b.dataset.delItem); if (error) return fail(error); reload();
   }));
   $app.querySelectorAll('[data-edit-item]').forEach((b) => (b.onclick = () => itemDialog(agenda.find((x) => x.id === b.dataset.editItem), members, reload)));
+  const kb = document.getElementById('addKpiItem');
+  if (kb) {
+    loadKpis(m.project_id).then((ks) => { kb.hidden = !ks.length; }).catch(() => {});
+    kb.onclick = () => busy(kb, async () => {
+      await q(sb.from('agenda_items').insert({ meeting_id: m.id, title: t('kpiItem', {}, data.series?.language || getLang()), is_followup: false, is_kpi: true, duration_min: 5, position: agenda.length ? Math.max(...agenda.map((x) => x.position)) + 1 : 0 }).select('id'));
+      reload();
+    });
+  }
   const af = document.getElementById('addItem');
   af.onsubmit = (e) => {
     e.preventDefault();
@@ -537,7 +550,7 @@ export async function renderRun(id) {
         <main id="main" class="run-main">${it ? `<div class="row" style="justify-content:space-between;align-items:flex-start;gap:var(--s4)">
             <h1 class="run-h">${idx + 1}. ${esc(it.title)}</h1>
             <div class="row"><span class="item-timer num" id="itemTimer" role="timer" aria-live="off"></span><button class="btn icon-btn" type="button" id="prevItem" aria-label="${esc(t('previous'))}" ${idx <= 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn icon-btn" type="button" id="nextItem" aria-label="${esc(t('next'))}" ${idx >= data.agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button></div></div>
-          ${it.is_followup ? followupCards() + `<div class="fu-extra">${itemContent(it)}</div>` : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
+          ${it.is_followup ? followupCards() + `<div class="fu-extra">${itemContent(it)}</div>` : it.is_kpi ? `<div id="kpiRun"><p class="muted">…</p></div><div class="fu-extra">${itemContent(it)}</div>` : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
       </div><div class="sr" id="timerSay" aria-live="assertive"></div></div>`;
     lastZone = '';
     tick();
@@ -563,6 +576,7 @@ export async function renderRun(id) {
     }));
     $app.querySelectorAll('[data-fu]').forEach((c) => c.addEventListener('click', () => { focusIdx = Number(c.dataset.idx); markFocus(); }));
     if (!it) return;
+    if (it.is_kpi) kpiGrid(document.getElementById('kpiRun'), { projectId: data.m.project_id, day: isoDate(new Date(data.m.starts_at)), meetingId: id, editable: true, big: true, onSaved: () => setSaved() }).catch(fail);
     const notes = document.getElementById('notes');
     let nt;
     notes.oninput = () => {
