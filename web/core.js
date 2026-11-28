@@ -1,0 +1,269 @@
+// Shared state, Supabase client, icons, helpers and the app shell.
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { t, getLang, setLang, LANGS, LANG_NAMES, locale, hasKey } from './i18n.js';
+
+export const configured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+export const sb = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
+export const $app = document.getElementById('app');
+
+export const state = {
+  session: null, profile: null, settings: null,
+  projects: [], memberships: [], people: {},
+  projectFilter: null,
+};
+
+// The router lives in app.js; the shell needs it for the language switch.
+let router = () => {};
+export function setRouter(fn) { router = fn; }
+export const rerender = () => router();
+
+// ───────── Icons: two-tone line icons, 24px grid (design-system §9) ─────────
+const ICONS = {
+  dashboard: '<rect class="tone" x="3" y="3" width="8" height="10" rx="2"/><rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect class="tone" x="3" y="15" width="8" height="6" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/>',
+  calendar: '<rect class="tone" x="3" y="5" width="18" height="16" rx="3"/><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17.5h2"/>',
+  actions: '<rect class="tone" x="4.5" y="4" width="15" height="17" rx="3"/><rect x="4.5" y="4" width="15" height="17" rx="3"/><path d="M9 3h6v3H9zM8.5 11.5l1.5 1.5 3-3M8.5 16.5h7"/>',
+  me: '<circle class="tone" cx="12" cy="8" r="4"/><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6.5 7.5-6.5s6.7 2.5 7.5 6.5"/>',
+  shield: '<path class="tone" d="M12 3 5 6v5.5c0 4.5 3 7.8 7 9.5 4-1.7 7-5 7-9.5V6z"/><path d="M12 3 5 6v5.5c0 4.5 3 7.8 7 9.5 4-1.7 7-5 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  layers: '<path class="tone" d="m12 3 9 5-9 5-9-5z"/><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12.5 9 5 9-5M3 16.5l9 5 9-5"/>',
+  users: '<circle class="tone" cx="9" cy="8" r="3.5"/><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.6.8 2.7 2.6 3 5.2"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle class="tone" cx="15" cy="7" r="2.3"/><circle cx="15" cy="7" r="2.3"/><circle class="tone" cx="9" cy="17" r="2.3"/><circle cx="9" cy="17" r="2.3"/>',
+  logout: '<path d="M14 4h3a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  open: '<circle class="tone" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="8.5"/>',
+  progress: '<circle cx="12" cy="12" r="8.5"/><path class="tone" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/><path d="M12 3.5v17" />',
+  late: '<circle class="tone" cx="12" cy="13" r="8"/><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6"/>',
+  soon: '<rect class="tone" x="3" y="5" width="18" height="16" rx="3"/><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M12 13v3l2 1"/>',
+  done: '<circle class="tone" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/>',
+  cancelled: '<circle class="tone" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  sap: '<rect class="tone" x="3" y="6" width="18" height="12" rx="3"/><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 15h10M7 9h5"/><path d="m15 8 2 2-2 2"/>',
+  info: '<circle class="tone" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  key: '<circle class="tone" cx="8" cy="15" r="4"/><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l2 2M14 9l1.5 1.5"/>',
+  play: '<circle class="tone" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
+  stop: '<rect class="tone" x="4" y="4" width="16" height="16" rx="4"/><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/>',
+  screen: '<rect class="tone" x="3" y="4" width="18" height="12" rx="2"/><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path class="tone" d="M4 15v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2z"/><path d="M4 15v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2"/>',
+  file: '<path class="tone" d="M6 3h8l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M6 3h8l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5M8 13h8M8 17h5"/>',
+  trash: '<path class="tone" d="M6 7h12l-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M4 7h16M9 7V4.5h6V7M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6"/>',
+  edit: '<path class="tone" d="M4 20h4L19 9l-4-4L4 16z"/><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+  decision: '<path class="tone" d="M12 3 4 7v4c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7z"/><path d="M12 3 4 7v4c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7z"/><path d="M9 12h6M12 9v6"/>',
+  clock: '<circle class="tone" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  pin: '<path class="tone" d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10" r="2.3"/>',
+  series: '<rect class="tone" x="3" y="5" width="18" height="16" rx="3"/><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8.5 15.5a3.5 3.5 0 1 0 1-2.5M8.5 12.5v1.5H10"/>',
+  filter: '<path class="tone" d="M4 5h16l-6 7.5V19l-4 2v-8.5z"/><path d="M4 5h16l-6 7.5V19l-4 2v-8.5z"/>',
+  history: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4"/><path d="M12 8v4l3 2"/>',
+  comment: '<path class="tone" d="M4 5h16v11H9l-5 4z"/><path d="M4 5h16v11H9l-5 4z"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+};
+export const icon = (n) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const spinner = '<span class="spinner" aria-hidden="true"></span>';
+export const initials = (p) => (p?.full_name || p?.username || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+export const pad = (n) => String(n).padStart(2, '0');
+export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const today = () => isoDate(new Date());
+export const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoDate(d); };
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ───────── Formatting ─────────
+export const fmtDate = (iso) => (iso ? new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(locale(), { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+export const fmtDateLong = (iso) => new Date(iso).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+export const fmtTime = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+export const fmtDateTime = (iso) => `${fmtDate(iso)} · ${fmtTime(iso)}`;
+export const daysLate = (due) => Math.round((new Date(`${today()}T12:00:00`) - new Date(`${due}T12:00:00`)) / 864e5);
+export const toLocalInput = (iso) => { const d = new Date(iso); return `${isoDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+export const STATUSES = ['open', 'in_progress', 'done', 'cancelled'];
+export const PRIORITIES = ['low', 'medium', 'high', 'critical'];
+const ST_ICON = { open: 'open', in_progress: 'progress', done: 'done', cancelled: 'cancelled' };
+export const statusLabel = (s) => t(`st_${s}`);
+export const prioLabel = (p) => t(`pr_${p}`);
+export const prioLetter = (p) => t(`prl_${p}`);
+export function statusBadge(a) {
+  const late = a.overdue ?? (['open', 'in_progress'].includes(a.status) && a.due_date && a.due_date < today());
+  return `<span class="badge st-${a.status}">${icon(ST_ICON[a.status])}${esc(statusLabel(a.status))}</span>${late ? ` <span class="badge late">${icon('late')}${esc(t('lateBy', { n: daysLate(a.due_date) }))}</span>` : ''}`;
+}
+export const prioBadge = (p) => `<span class="badge pr-${p}" title="${esc(prioLabel(p))}"><b aria-hidden="true">${esc(prioLetter(p))}</b>${esc(prioLabel(p))}</span>`;
+export const typeBadge = (a) => (a.type === 'sap' ? `<span class="badge sap">${icon('sap')}SAP${a.sap_number ? ` ${esc(a.sap_number)}` : ''}</span>` : '');
+
+// ───────── Feedback ─────────
+export function toast(msg, isErr = false) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.textContent = msg;
+  document.getElementById('toast').appendChild(el);
+  setTimeout(() => el.remove(), isErr ? 6000 : 3000);
+}
+export function errText(e) {
+  const m = String(e?.message || e || '');
+  const code = /^[A-Z_]+$/.test(m) ? m : null;
+  if (code && hasKey(code)) return t(code);
+  if (e?.code === '23505') return t('DUPLICATE');
+  return t('error', { m });
+}
+export function fail(e) { console.error(e); toast(errText(e), true); }
+export async function busy(btn, fn, label = t('saving')) {
+  const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = spinner + ' ' + esc(label);
+  try { return await fn(); } catch (e) { fail(e); return undefined; } finally { if (btn.isConnected) { btn.disabled = false; btn.innerHTML = html; } }
+}
+export async function q(promise) { const { data, error, count } = await promise; if (error) throw error; return count !== undefined && count !== null && data === null ? count : data; }
+// Show an error under a field (design-system §6) and focus it.
+export function fieldError(input, msg) {
+  const box = input.closest('.field'); if (!box) return;
+  let err = box.querySelector('.err');
+  if (!msg) { input.removeAttribute('aria-invalid'); err?.remove(); return; }
+  if (!err) { err = document.createElement('span'); err.className = 'err'; err.id = `err-${Math.random().toString(36).slice(2, 9)}`; box.appendChild(err); }
+  err.textContent = msg; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', err.id);
+}
+export function validate(form, rules) {
+  let first = null;
+  for (const [name, check] of Object.entries(rules)) {
+    const el = form.elements[name]; if (!el) continue;
+    const msg = check(String(el.value ?? '').trim());
+    fieldError(el, msg || null);
+    if (msg && !first) first = el;
+  }
+  first?.focus();
+  return !first;
+}
+
+// ───────── Access ─────────
+export const isAdmin = () => state.profile?.role === 'admin';
+export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role || null);
+export const canManage = (projectId) => ['admin', 'chair', 'planner'].includes(myRole(projectId));
+export const activeProjects = () => state.projects.filter((p) => p.active);
+export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
+export const projectById = (id) => state.projects.find((p) => p.id === id);
+export const personName = (id) => (id ? state.people[id]?.full_name || state.people[id]?.username || '—' : '—');
+
+// Project members (for owner / attendee pickers), cached per project.
+const memberCache = {};
+export async function projectMembers(projectId, refresh = false) {
+  if (!refresh && memberCache[projectId]) return memberCache[projectId];
+  const rows = await q(sb.from('project_members').select('user_id, role').eq('project_id', projectId));
+  memberCache[projectId] = rows.map((r) => ({ ...r, ...(state.people[r.user_id] || {}), id: r.user_id }))
+    .filter((p) => p.active !== false).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
+  return memberCache[projectId];
+}
+export function clearMemberCache() { for (const k of Object.keys(memberCache)) delete memberCache[k]; }
+
+// ───────── Shell: sidebar (desktop), top bar + bottom nav (phone) ─────────
+function navItems() {
+  return [
+    ['dashboard', '#/', 'dashboard', t('dashboard')],
+    ['meetings', '#/meetings', 'calendar', t('meetings')],
+    ['actions', '#/actions', 'actions', t('actions')],
+    ...(isAdmin() ? [['admin', '#/admin', 'shield', t('admin')]] : []),
+  ];
+}
+export function langRow() {
+  return `<div class="lang-row" role="group" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<button class="btn ghost" type="button" data-lang="${l}" lang="${l}" aria-pressed="${l === getLang()}">${LANG_NAMES[l]}</button>`).join('')}</div>`;
+}
+function userMenu(id) {
+  const p = state.profile;
+  return `<div class="menu" id="${id}" hidden>
+    <div class="menu-who"><strong>${esc(p.full_name || p.username)}</strong><div class="small muted">${esc(p.username)}</div></div>
+    ${langRow()}
+    <a class="btn ghost" href="#/me">${icon('me')}${esc(t('myAccount'))}</a>
+    <button class="btn ghost" type="button" data-act="logout">${icon('logout')}${esc(t('signOut'))}</button>
+  </div>`;
+}
+const brand = (cls = '') => `<a class="brand ${cls}" href="#/"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span></a>`;
+export function shell(active, content) {
+  const items = navItems();
+  const p = state.profile;
+  return `<a class="skip" href="#main">${esc(t('skip'))}</a><div class="shell">
+    <aside class="sidebar" aria-label="${esc(t('mainNav'))}">
+      ${brand()}
+      <nav>${items.map(([k, href, ic, lbl]) => `<a class="side-link" href="${href}"${k === active ? ' aria-current="page"' : ''}>${icon(ic)}${esc(lbl)}</a>`).join('')}</nav>
+      <div class="side-foot" style="position:relative">
+        <button class="btn ghost user-btn" type="button" data-menu="m1" aria-haspopup="true" aria-expanded="false">
+          <span class="avatar" aria-hidden="true">${esc(initials(p))}</span><span class="grow"><span style="display:block">${esc(p.full_name || p.username)}</span><span class="small muted">${esc(isAdmin() ? t('roleAdmin') : t('roleUser'))}</span></span>
+        </button>${userMenu('m1')}
+      </div>
+    </aside>
+    <div class="main-col">
+      <header class="topbar">
+        ${brand('grow')}
+        <div style="position:relative"><button class="btn ghost icon-btn" type="button" data-menu="m2" aria-haspopup="true" aria-expanded="false" aria-label="${esc(t('menu'))}"><span class="avatar" aria-hidden="true">${esc(initials(p))}</span></button>${userMenu('m2')}</div>
+      </header>
+      ${navigator.onLine ? '' : `<div class="banner" role="status">${esc(t('offline'))}</div>`}
+      <main id="main" class="page">${content}</main>
+    </div>
+  </div>
+  <nav class="bottom-nav" aria-label="${esc(t('mainNav'))}">${items.map(([k, href, ic, lbl]) =>
+    `<a href="${href}" class="nav-item"${k === active ? ' aria-current="page"' : ''}><span class="nav-ic">${icon(ic)}</span><span class="nav-lbl">${esc(lbl)}</span></a>`).join('')}</nav>`;
+}
+function closeMenus() {
+  $app.querySelectorAll('.menu').forEach((m) => (m.hidden = true));
+  $app.querySelectorAll('[data-menu]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+export function bindLang(root = $app, after = rerender) {
+  root.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => {
+    setLang(b.dataset.lang);
+    if (state.profile) {
+      state.profile.language = b.dataset.lang;
+      sb.rpc('update_my_prefs', { p_language: b.dataset.lang, p_email: state.profile.email, p_reminders: state.profile.reminders })
+        .then(({ error }) => error && console.warn(error));
+    }
+    after();
+  }));
+}
+export function bindShell() {
+  $app.querySelectorAll('[data-menu]').forEach((btn) => {
+    const menu = document.getElementById(btn.dataset.menu);
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const open = menu.hidden; closeMenus(); menu.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+      if (open) document.addEventListener('click', closeMenus, { once: true });
+    };
+    menu.onclick = (e) => e.stopPropagation();
+  });
+  bindLang();
+  $app.querySelectorAll('[data-act=logout]').forEach((b) => (b.onclick = () => sb.auth.signOut()));
+}
+export function render(active, content) { $app.innerHTML = shell(active, content); bindShell(); window.scrollTo(0, 0); }
+
+// ───────── Dialogs ─────────
+export function openDialog(html, onReady, cls = '') {
+  const d = document.createElement('dialog');
+  d.className = `dialog ${cls}`; d.innerHTML = html;
+  document.body.appendChild(d);
+  d.addEventListener('close', () => d.remove());
+  d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => d.close()));
+  d.showModal();
+  onReady?.(d);
+  return d;
+}
+export const dialogHead = (title, sub = '') => `<div class="dialog-head"><div><h2>${esc(title)}</h2>${sub ? `<p class="small muted">${sub}</p>` : ''}</div><button class="btn ghost icon-btn" type="button" data-close aria-label="${esc(t('close'))}">${icon('close')}</button></div>`;
+export function confirmDialog(message, okLabel = t('confirm'), danger = false) {
+  return new Promise((resolve) => {
+    let ok = false;
+    const d = openDialog(`<form method="dialog" class="stack">${dialogHead(t('pleaseConfirm'))}<p>${esc(message)}</p>
+      <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn ${danger ? 'danger-fill' : 'primary'}" type="submit">${esc(okLabel)}</button></div></form>`, (dd) => {
+      dd.querySelector('form').onsubmit = () => { ok = true; };
+    }, 'narrow');
+    d.addEventListener('close', () => resolve(ok));
+  });
+}
+
+// ───────── Files ─────────
+export function saveBlob(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const scripts = {};
+export function loadScript(src) {
+  scripts[src] ||= new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.crossOrigin = 'anonymous';
+    s.onload = res; s.onerror = () => { delete scripts[src]; rej(new Error(`Could not load ${src}`)); };
+    document.head.appendChild(s);
+  });
+  return scripts[src];
+}
+export const fileStamp = () => { const d = new Date(); return `${isoDate(d)}_${pad(d.getHours())}${pad(d.getMinutes())}`; };
+export const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);

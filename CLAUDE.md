@@ -30,3 +30,11 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
 - `actions_view` adds project, owner, meeting and the computed `overdue` flag.
 - Error codes raised by SQL (`NOT_ALLOWED`, `LAST_ADMIN`, …) are translated in `web/i18n.js`.
 - Re-running `supabase/schema.sql` is safe and never changes users or passwords.
+- Front end is split in ES modules: `core.js` (client, state, icons, helpers, shell, dialogs), `app.js` (router,
+  login, dashboard, account, admin), `meetings.js` (series, meetings, meeting mode), `actions.js` (list, dialog),
+  `exports.js` (Excel via ExcelJS, PDF via jsPDF + autotable, Word via docx — loaded on demand from jsDelivr).
+- Status / due changes go through `update_action_status(action, status, due, comment, meeting)`: one history row
+  with the comment and meeting. In meeting mode the follow-up cards keep their initial order (no jumping).
+- Any change to `supabase/schema.sql` must be re-run by the admin in the Supabase SQL Editor (safe to re-run).
+- Testing: local Postgres + a small PostgREST-like stand-in (not in the repo) + Playwright; CDNs are not
+  reachable from the build session, so libraries are served from local npm copies during tests.

@@ -460,3 +460,52 @@ grant execute on function public.my_project_ids() to authenticated;
 grant execute on function public.project_role(int) to authenticated;
 grant execute on function public.can_manage(int) to authenticated;
 grant execute on function public.meeting_project(uuid) to authenticated;
+
+-- ───────────────────────── Build 2: follow-up in meetings ─────────────────────────
+
+-- History rows can carry the meeting and a comment given with the change (see update_action_status).
+create or replace function public.actions_log_change() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status is distinct from old.status or new.due_date is distinct from old.due_date then
+    insert into action_updates (action_id, user_id, meeting_id, old_status, new_status, old_due, new_due, comment)
+    values (new.id, auth.uid(),
+            coalesce(nullif(current_setting('app.meeting_id', true), '')::uuid, new.closed_meeting_id),
+            old.status, new.status, old.due_date, new.due_date,
+            coalesce(current_setting('app.comment', true), ''));
+  end if;
+  return new;
+end $$;
+
+-- Review an action (in a meeting or not): new status and due date plus an optional comment,
+-- written as ONE history row. With no change it still records the review (and comment).
+-- Runs with the caller's rights: the normal access rules and owner limits apply.
+create or replace function public.update_action_status(
+  p_action uuid, p_status text, p_due date, p_comment text default '', p_meeting uuid default null
+) returns void
+language plpgsql security invoker set search_path = public as $$
+declare a public.actions;
+begin
+  select * into a from public.actions where id = p_action;
+  if not found then raise exception 'NOT_ALLOWED'; end if;
+  if a.status is distinct from p_status or a.due_date is distinct from p_due then
+    perform set_config('app.meeting_id', coalesce(p_meeting::text, ''), true);
+    perform set_config('app.comment', coalesce(p_comment, ''), true);
+    update public.actions set status = p_status, due_date = p_due,
+      closed_meeting_id = case when p_status in ('done','cancelled') then p_meeting end
+    where id = p_action;
+    if not found then raise exception 'NOT_ALLOWED'; end if;
+    perform set_config('app.meeting_id', '', true);
+    perform set_config('app.comment', '', true);
+  else
+    insert into public.action_updates (action_id, meeting_id, comment) values (p_action, p_meeting, coalesce(p_comment, ''));
+  end if;
+end $$;
+revoke execute on function public.update_action_status(uuid,text,date,text,uuid) from public, anon;
+grant execute on function public.update_action_status(uuid,text,date,text,uuid) to authenticated;
+
+-- History with the author's name (respects row-level security).
+create or replace view public.action_updates_view with (security_invoker = true) as
+  select u.*, p.full_name as user_name
+  from public.action_updates u left join public.profiles p on p.id = u.user_id;
+grant select on public.action_updates_view to authenticated;

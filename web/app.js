@@ -1,92 +1,13 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { t, getLang, setLang, LANGS, LANG_NAMES, locale, hasKey } from './i18n.js';
+// JPH Meetings — router, login, dashboard, my account and admin.
+import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
+import {
+  configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
+  fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, statusBadge, prioBadge, typeBadge,
+} from './core.js';
+import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
+import { renderActions, actionRow, bindActionCards } from './actions.js';
 
-const configured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
-const sb = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
-const $app = document.getElementById('app');
-
-const state = {
-  session: null, profile: null, settings: null,
-  projects: [], memberships: [], people: {},
-  projectFilter: null,
-};
-
-// ───────── Icons: two-tone line icons, 24px grid (design-system §9) ─────────
-const ICONS = {
-  dashboard: '<rect class="tone" x="3" y="3" width="8" height="10" rx="2"/><rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect class="tone" x="3" y="15" width="8" height="6" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/>',
-  calendar: '<rect class="tone" x="3" y="5" width="18" height="16" rx="3"/><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 14h2M14 14h2M8 17.5h2"/>',
-  actions: '<rect class="tone" x="4.5" y="4" width="15" height="17" rx="3"/><rect x="4.5" y="4" width="15" height="17" rx="3"/><path d="M9 3h6v3H9zM8.5 11.5l1.5 1.5 3-3M8.5 16.5h7"/>',
-  me: '<circle class="tone" cx="12" cy="8" r="4"/><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6.5 7.5-6.5s6.7 2.5 7.5 6.5"/>',
-  shield: '<path class="tone" d="M12 3 5 6v5.5c0 4.5 3 7.8 7 9.5 4-1.7 7-5 7-9.5V6z"/><path d="M12 3 5 6v5.5c0 4.5 3 7.8 7 9.5 4-1.7 7-5 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
-  layers: '<path class="tone" d="m12 3 9 5-9 5-9-5z"/><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12.5 9 5 9-5M3 16.5l9 5 9-5"/>',
-  users: '<circle class="tone" cx="9" cy="8" r="3.5"/><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.6.8 2.7 2.6 3 5.2"/>',
-  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle class="tone" cx="15" cy="7" r="2.3"/><circle cx="15" cy="7" r="2.3"/><circle class="tone" cx="9" cy="17" r="2.3"/><circle cx="9" cy="17" r="2.3"/>',
-  logout: '<path d="M14 4h3a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  more: '<circle class="tone" cx="12" cy="12" r="9"/><circle cx="7.5" cy="12" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="16.5" cy="12" r="1.1"/>',
-  close: '<path d="M6 6l12 12M18 6 6 18"/>',
-  open: '<circle class="tone" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="8.5"/>',
-  late: '<circle class="tone" cx="12" cy="13" r="8"/><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6"/>',
-  soon: '<rect class="tone" x="3" y="5" width="18" height="16" rx="3"/><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M12 13v3l2 1"/>',
-  done: '<circle class="tone" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/>',
-  sap: '<rect class="tone" x="3" y="6" width="18" height="12" rx="3"/><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 15h10M7 9h5"/><path d="m15 8 2 2-2 2"/>',
-  info: '<circle class="tone" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-  key: '<circle class="tone" cx="8" cy="15" r="4"/><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l2 2M14 9l1.5 1.5"/>',
-  lang: '<circle class="tone" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
-};
-const icon = (n) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const spinner = '<span class="spinner" aria-hidden="true"></span>';
-const initials = (p) => (p?.full_name || p?.username || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
-const pad = (n) => String(n).padStart(2, '0');
-const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-// ───────── Feedback ─────────
-function toast(msg, isErr = false) {
-  const el = document.createElement('div');
-  el.className = 'toast' + (isErr ? ' err' : '');
-  el.textContent = msg;
-  document.getElementById('toast').appendChild(el);
-  setTimeout(() => el.remove(), isErr ? 6000 : 3000);
-}
-function errText(e) {
-  const m = String(e?.message || e || '');
-  const code = m.match(/^[A-Z_]+$/) ? m : null;
-  if (code && hasKey(code)) return t(code);
-  if (e?.code === '23505') return t('DUPLICATE');
-  return t('error', { m });
-}
-function fail(e) { console.error(e); toast(errText(e), true); }
-async function busy(btn, fn) {
-  const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = spinner + ' ' + esc(t('saving'));
-  try { return await fn(); } catch (e) { fail(e); return undefined; } finally { btn.disabled = false; btn.innerHTML = html; }
-}
-// Show an error under a field (design-system §6) and focus it.
-function fieldError(input, msg) {
-  const box = input.closest('.field'); if (!box) return;
-  let err = box.querySelector('.err');
-  if (!msg) { input.removeAttribute('aria-invalid'); err?.remove(); return; }
-  if (!err) { err = document.createElement('span'); err.className = 'err'; err.id = `${input.name || 'f'}-err-${Math.random().toString(36).slice(2, 7)}`; box.appendChild(err); }
-  err.textContent = msg; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', err.id);
-}
-function validate(form, rules) {
-  let first = null;
-  for (const [name, check] of Object.entries(rules)) {
-    const el = form.elements[name]; if (!el) continue;
-    const msg = check(el.value.trim());
-    fieldError(el, msg || null);
-    if (msg && !first) first = el;
-  }
-  first?.focus();
-  return !first;
-}
-
-// ───────── Session & context ─────────
-const isAdmin = () => state.profile?.role === 'admin';
-const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role || null);
-const person = (id) => state.people[id];
 const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
 async function loadContext() {
@@ -96,7 +17,7 @@ async function loadContext() {
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
     sb.from('project_members').select('*').eq('user_id', uid),
-    sb.from('profiles').select('id, username, full_name, role, active'),
+    sb.from('profiles').select('id, username, full_name, role, active, email, language'),
   ]);
   const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes].find((r) => r.error)?.error;
   if (firstErr) throw new Error(firstErr.message);
@@ -111,6 +32,7 @@ async function loadContext() {
 }
 
 // ───────── Router ─────────
+let lastPath = '';
 async function route() {
   if (!configured) return renderNotConfigured();
   if (!state.session) return renderLogin();
@@ -124,87 +46,24 @@ async function route() {
       return renderLogin();
     }
   }
-  const [, page, sub] = (location.hash || '#/').split('/');
+  const [path, qs = ''] = (location.hash || '#/').slice(1).split('?');
+  const [, page, sub] = path.split('/');
+  const params = new URLSearchParams(qs);
+  document.body.classList.remove('run-mode');
   try {
-    if (page === 'meetings') return renderComing('meetings');
-    if (page === 'actions') return renderComing('actions');
+    if (page === 'meetings' && sub === 'series') return await renderSeries();
+    if (page === 'meetings') return await renderMeetings(params);
+    if (page === 'meeting' && sub) return await renderMeeting(sub);
+    if (page === 'run' && sub) return await renderRun(sub);
+    if (page === 'actions') return await renderActions(params, path === lastPath);
     if (page === 'me') return renderMe();
-    if (page === 'admin' && isAdmin()) return renderAdmin(sub || 'projects');
+    if (page === 'admin' && isAdmin()) return await renderAdmin(sub || 'projects');
     return await renderDashboard();
   } catch (e) { fail(e); }
+  finally { lastPath = path; }
 }
+setRouter(route);
 window.addEventListener('hashchange', () => route());
-
-// ───────── Shell: sidebar (desktop), top bar + bottom nav (phone) ─────────
-function navItems() {
-  return [
-    ['dashboard', '#/', 'dashboard', t('dashboard')],
-    ['meetings', '#/meetings', 'calendar', t('meetings')],
-    ['actions', '#/actions', 'actions', t('actions')],
-    ...(isAdmin() ? [['admin', '#/admin', 'shield', t('admin')]] : []),
-  ];
-}
-function userMenu(id) {
-  const p = state.profile;
-  return `<div class="menu" id="${id}" hidden>
-    <div class="menu-who"><strong>${esc(p.full_name || p.username)}</strong><div class="small muted">${esc(p.username)}</div></div>
-    <div class="lang-row" role="group" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<button class="btn ghost" type="button" data-lang="${l}" lang="${l}" aria-pressed="${l === getLang()}">${LANG_NAMES[l]}</button>`).join('')}</div>
-    <a class="btn ghost" href="#/me">${icon('me')}${esc(t('myAccount'))}</a>
-    <button class="btn ghost" type="button" data-act="logout">${icon('logout')}${esc(t('signOut'))}</button>
-  </div>`;
-}
-function shell(active, content) {
-  const items = navItems();
-  const p = state.profile;
-  return `<a class="skip" href="#main">Skip to content</a><div class="shell">
-    <aside class="sidebar" aria-label="${esc(t('mainNav'))}">
-      <a class="brand" href="#/"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span></a>
-      <nav>${items.map(([k, href, ic, lbl]) => `<a class="side-link" href="${href}"${k === active ? ' aria-current="page"' : ''}>${icon(ic)}${esc(lbl)}</a>`).join('')}</nav>
-      <div class="side-foot" style="position:relative">
-        <button class="btn ghost user-btn" type="button" data-menu="m1" aria-haspopup="true" aria-expanded="false">
-          <span class="avatar" aria-hidden="true">${esc(initials(p))}</span><span class="grow"><span style="display:block">${esc(p.full_name || p.username)}</span><span class="small muted">${esc(isAdmin() ? t('roleAdmin') : t('roleUser'))}</span></span>
-        </button>${userMenu('m1')}
-      </div>
-    </aside>
-    <div>
-      <header class="topbar">
-        <a class="brand grow" href="#/"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span></a>
-        <div style="position:relative"><button class="btn ghost icon-btn" type="button" data-menu="m2" aria-haspopup="true" aria-expanded="false" aria-label="${esc(t('menu'))}"><span class="avatar" aria-hidden="true">${esc(initials(p))}</span></button>${userMenu('m2')}</div>
-      </header>
-      ${navigator.onLine ? '' : `<div class="banner" role="status">${esc(t('offline'))}</div>`}
-      <main id="main" class="page">${content}</main>
-    </div>
-  </div>
-  <nav class="bottom-nav" aria-label="${esc(t('mainNav'))}">${items.map(([k, href, ic, lbl]) =>
-    `<a href="${href}" class="nav-item"${k === active ? ' aria-current="page"' : ''}><span class="nav-ic">${icon(ic)}</span><span class="nav-lbl">${esc(lbl)}</span></a>`).join('')}</nav>`;
-}
-function bindShell() {
-  $app.querySelectorAll('[data-menu]').forEach((btn) => {
-    const menu = document.getElementById(btn.dataset.menu);
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const open = menu.hidden; closeMenus(); menu.hidden = !open; btn.setAttribute('aria-expanded', String(open));
-      if (open) document.addEventListener('click', closeMenus, { once: true });
-    };
-    menu.onclick = (e) => e.stopPropagation();
-  });
-  $app.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = async () => {
-    setLang(b.dataset.lang);
-    if (state.profile) {
-      state.profile.language = b.dataset.lang;
-      sb.rpc('update_my_prefs', { p_language: b.dataset.lang, p_email: state.profile.email, p_reminders: state.profile.reminders }).then(({ error }) => error && console.warn(error));
-    }
-    route();
-  }));
-  $app.querySelectorAll('[data-act=logout]').forEach((b) => (b.onclick = () => sb.auth.signOut()));
-}
-function closeMenus() {
-  $app.querySelectorAll('.menu').forEach((m) => (m.hidden = true));
-  $app.querySelectorAll('[data-menu]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
-}
-function langRow() {
-  return `<div class="lang-row" role="group" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<button class="btn ghost" type="button" data-lang="${l}" lang="${l}" aria-pressed="${l === getLang()}">${LANG_NAMES[l]}</button>`).join('')}</div>`;
-}
 
 // ───────── Not configured / Login ─────────
 function renderNotConfigured() {
@@ -212,7 +71,7 @@ function renderNotConfigured() {
     <div class="login-brand"><img src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><h1>${esc(t('appName'))}</h1><p class="small muted">${esc(t('tagline'))}</p></div>
     <div class="info">${icon('info')}<div><strong>${esc(t('notConfigured'))}</strong><p class="small muted" style="margin-top:4px">${esc(t('notConfiguredHelp'))}</p></div></div>
     ${langRow()}</div></main>`;
-  $app.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => { setLang(b.dataset.lang); renderNotConfigured(); }));
+  bindLang($app, renderNotConfigured);
 }
 
 function renderLogin() {
@@ -227,79 +86,82 @@ function renderLogin() {
     <button class="btn primary block" type="submit">${esc(t('signIn'))}</button>
     ${langRow()}
   </form></main>`;
-  $app.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => { setLang(b.dataset.lang); renderLogin(); }));
+  bindLang($app, renderLogin);
   const form = document.getElementById('loginForm'), err = document.getElementById('loginErr');
   if (state.loginError) err.textContent = state.loginError;
   form.onsubmit = async (e) => {
     e.preventDefault();
     err.textContent = ''; state.loginError = '';
     if (!validate(form, { username: (v) => (v ? '' : t('required')), password: (v) => (v ? '' : t('required')) })) return;
-    const btn = form.querySelector('[type=submit]');
-    await busy(btn, async () => {
+    await busy(form.querySelector('[type=submit]'), async () => {
       const { data, error } = await sb.auth.signInWithPassword({ email: usernameEmail(form.elements.username.value), password: form.elements.password.value });
       if (error) { err.textContent = /invalid login credentials/i.test(error.message) ? t('badLogin') : t('error', { m: error.message }); return; }
       state.session = data.session; state.profile = null;
       if (location.hash && location.hash !== '#/') history.replaceState(null, '', '#/');
       await route();
-    });
+    }, t('signingIn'));
   };
 }
 
 // ───────── Dashboard ─────────
 async function renderDashboard() {
-  const projects = state.projects.filter((p) => p.active);
+  const projects = activeProjects();
   const sel = projects.find((p) => p.id === state.projectFilter) ? state.projectFilter : null;
   const p = state.profile;
   const head = `<div class="page-head"><div><h1>${esc(t('hello', { n: (p.full_name || p.username).split(' ')[0] }))}</h1><p class="muted">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p></div>
     ${projects.length > 1 ? `<label class="field" style="min-width:220px"><span class="lbl">${esc(t('project'))}</span><select class="input" id="projSel"><option value="">${esc(t('allProjects'))}</option>${projects.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select></label>` : ''}</div>`;
-  if (!projects.length) {
-    $app.innerHTML = shell('dashboard', head + `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`);
-    return bindShell();
-  }
+  if (!projects.length) return render('dashboard', head + `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`);
+  const pq = sel ? `&project=${sel}` : '';
   const tiles = [
-    ['open', 'open', t('openActions')], ['late', 'late', t('overdue')], ['soon', 'soon', t('dueThisWeek')],
-    ['done', 'done', t('closedThisMonth')], ['sap', 'sap', t('sapQueue')],
+    ['open', 'open', t('openActions'), `#/actions?status=open,in_progress${pq}`],
+    ['late', 'late', t('overdue'), `#/actions?overdue=1${pq}`],
+    ['soon', 'soon', t('dueThisWeek'), `#/actions?status=open,in_progress&due_from=${today()}&due_to=${addDays(today(), 7)}${pq}`],
+    ['done', 'done', t('closedThisMonth'), `#/actions?status=done&closed_from=${today().slice(0, 8)}01${pq}`],
+    ['sap', 'sap', t('sapQueue'), `#/actions?type=sap&sap_state=pending${pq}`],
   ];
-  $app.innerHTML = shell('dashboard', head + `
-    <section class="kpis" aria-label="KPI">${tiles.map(([k, ic, lbl]) => `<div class="kpi${k === 'late' ? ' late' : ''}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></div>`).join('')}</section>
-    <h2 class="section-title">${esc(t('comingNext'))}</h2>
-    <div class="form-grid two">
-      <div class="card flat row" style="align-items:flex-start">${icon('calendar')}<div><strong>${esc(t('meetings'))}</strong><p class="small muted">${esc(t('comingMeetings'))}</p></div></div>
-      <div class="card flat row" style="align-items:flex-start">${icon('actions')}<div><strong>${esc(t('actions'))}</strong><p class="small muted">${esc(t('comingActions'))}</p></div></div>
+  render('dashboard', head + `
+    <section class="kpis" aria-label="${esc(t('keyFigures'))}">${tiles.map(([k, ic, lbl, href]) => `<a class="kpi${k === 'late' ? ' late' : ''}" href="${href}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></a>`).join('')}</section>
+    <div class="dash-grid">
+      <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress">${esc(t('seeAll'))}</a></div><div id="myActions" class="stack-sm"><p class="muted">…</p></div></section>
+      <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="stack-sm"><p class="muted">…</p></div></section>
     </div>`);
-  bindShell();
   const ps = document.getElementById('projSel');
   if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
 
-  const today = new Date(); const in7 = new Date(); in7.setDate(today.getDate() + 7);
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  const base = () => { let q = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (sel) q = q.eq('project_id', sel); return q; };
+  const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (sel) x = x.eq('project_id', sel); return x; };
   const openSt = ['open', 'in_progress'];
   const queries = {
     open: base().in('status', openSt),
     late: base().eq('overdue', true),
-    soon: base().in('status', openSt).gte('due_date', isoDate(today)).lte('due_date', isoDate(in7)),
-    done: base().eq('status', 'done').gte('closed_at', monthStart.toISOString()),
+    soon: base().in('status', openSt).gte('due_date', today()).lte('due_date', addDays(today(), 7)),
+    done: base().eq('status', 'done').gte('closed_at', new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()),
     sap: base().eq('type', 'sap').eq('sap_state', 'pending'),
   };
-  await Promise.all(Object.entries(queries).map(async ([k, q]) => {
-    const { count, error } = await q;
+  const kpis = Promise.all(Object.entries(queries).map(async ([k, x]) => {
+    const { count, error } = await x;
     const el = document.getElementById(`kpi-${k}`);
     if (el) el.textContent = error ? '—' : (count ?? 0).toLocaleString(locale());
     if (error) console.warn(error);
   }));
-}
-
-function renderComing(which) {
-  $app.innerHTML = shell(which, `<div class="page-head"><h1>${esc(t(which))}</h1></div>
-    <div class="card empty">${icon(which === 'meetings' ? 'calendar' : 'actions')}<p><strong>${esc(t('comingNext'))}</strong></p><p class="small">${esc(t(which === 'meetings' ? 'comingMeetings' : 'comingActions'))}</p></div>`);
-  bindShell();
+  let mine = sb.from('actions_view').select('*').eq('owner_id', p.id).in('status', openSt).order('due_date', { ascending: true, nullsFirst: false }).limit(6);
+  if (sel) mine = mine.eq('project_id', sel);
+  let next = sb.from('meetings').select('*').neq('status', 'closed').gte('starts_at', new Date(Date.now() - 12 * 3600e3).toISOString()).order('starts_at').limit(5);
+  if (sel) next = next.eq('project_id', sel);
+  const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
+  const ma = document.getElementById('myActions'), nm = document.getElementById('nextMeetings');
+  if (ma) { ma.innerHTML = mineRows.length ? mineRows.map((a) => actionRow(a)).join('') : `<div class="card flat empty small">${icon('done')}<p>${esc(t('noOpenMine'))}</p></div>`; bindActionCards(ma, renderDashboard); }
+  if (nm) nm.innerHTML = nextRows.length ? nextRows.map((m) => `<a class="list-card" href="#/meeting/${m.id}">
+      <span class="date-chip"><b>${new Date(m.starts_at).getDate()}</b><span>${esc(new Date(m.starts_at).toLocaleDateString(locale(), { month: 'short' }))}</span></span>
+      <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')} · ${esc(fmtDateTime(m.starts_at))}${m.location ? ` · ${esc(m.location)}` : ''}</span></span>
+      ${m.status === 'in_progress' ? `<span class="badge live">${esc(t('mtg_in_progress'))}</span>` : ''}</a>`).join('')
+    : `<div class="card flat empty small">${icon('calendar')}<p>${esc(t('noUpcoming'))}</p></div>`;
+  await kpis;
 }
 
 // ───────── My account ─────────
 function renderMe() {
   const p = state.profile;
-  $app.innerHTML = shell('', `<div class="page-head"><h1>${esc(t('myAccount'))}</h1></div>
+  render('', `<div class="page-head"><h1>${esc(t('myAccount'))}</h1></div>
     <div class="form-grid two" style="align-items:start">
       <form class="card stack" id="prefs" novalidate>
         <h2>${esc(p.full_name || p.username)}</h2><p class="small muted" style="margin-top:2px">${esc(p.username)}</p>
@@ -314,7 +176,6 @@ function renderMe() {
         <button class="btn" type="submit">${icon('key')}${esc(t('setPassword'))}</button>
       </form>
     </div>`);
-  bindShell();
   const f = document.getElementById('prefs');
   f.onsubmit = (e) => {
     e.preventDefault();
@@ -337,29 +198,17 @@ function renderMe() {
   };
 }
 
+
 // ───────── Admin ─────────
 async function renderAdmin(tab) {
   const tabs = [['projects', 'layers'], ['users', 'users'], ['settings', 'sliders']];
   if (!tabs.some(([k]) => k === tab)) tab = 'projects';
-  $app.innerHTML = shell('admin', `<div class="page-head"><h1>${esc(t('admin'))}</h1></div>
+  render('admin', `<div class="page-head"><h1>${esc(t('admin'))}</h1></div>
     <nav class="tabs">${tabs.map(([k, ic]) => `<a href="#/admin/${k}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(t(k))}</a>`).join('')}</nav>
     <section id="pane"><p class="muted">…</p></section>`);
-  bindShell();
   const pane = document.getElementById('pane');
   await ({ projects: adminProjects, users: adminUsers, settings: adminSettings })[tab](pane);
 }
-
-function openDialog(html, onReady) {
-  const d = document.createElement('dialog');
-  d.className = 'dialog'; d.innerHTML = html;
-  document.body.appendChild(d);
-  d.addEventListener('close', () => d.remove());
-  d.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => d.close()));
-  d.showModal();
-  onReady?.(d);
-  return d;
-}
-const dialogHead = (title) => `<div class="dialog-head"><h2>${esc(title)}</h2><button class="btn ghost icon-btn" type="button" data-close aria-label="${esc(t('cancel'))}">${icon('close')}</button></div>`;
 
 async function refreshProjects() {
   const { data, error } = await sb.from('projects').select('*').order('code'); if (error) throw error;
@@ -489,8 +338,8 @@ function userDialog(u, roles, pane) {
         if (removed.length) { const r = await sb.from('project_members').delete().eq('user_id', uid).in('project_id', removed); if (r.error) throw r.error; }
         if (upserts.length) { const r = await sb.from('project_members').upsert(upserts, { onConflict: 'project_id,user_id' }); if (r.error) throw r.error; }
         d.close(); toast(u ? t('saved') : t('userCreated'));
-        if (uid === state.profile.id) state.profile = null; // reload own context (language, memberships)
-        if (!state.profile) await loadContext();
+        clearMemberCache();
+        if (uid === state.profile.id) await loadContext(); // own language and memberships
         adminUsers(pane);
       });
     };
@@ -550,6 +399,7 @@ async function adminSettings(pane) {
     });
   };
 }
+
 
 // ───────── Boot ─────────
 window.addEventListener('online', () => route());

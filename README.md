@@ -18,4 +18,8 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ Database: projects, members and roles, meeting series, meetings, agenda, attendance, decisions,
   actions (numbering, history, overdue), settings, e-mail log — with access rules per project
 - ✅ App: login, English/French, dashboard KPIs, Admin › Projects / Users / Settings, My account
-- ⏳ Next: meetings and meeting mode, action list and exports, e-mails
+- ✅ Meetings: series with agenda template and usual attendees, meeting page (agenda, attendance),
+  meeting mode for the projector (follow-up of open actions, notes, decisions, new actions, close)
+- ✅ Actions: list with filters kept in the link, action dialog with status, comment and history
+- ✅ Exports: action plan as Excel, CSV, PDF, Word; minutes as PDF, Word (made in the browser)
+- ⏳ Next: e-mails (minutes, daily reminder, weekly summary), dashboard charts, SAP queue for planners
