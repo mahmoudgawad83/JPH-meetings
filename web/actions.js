@@ -3,18 +3,18 @@ import { t } from './i18n.js';
 import {
   sb, state, icon, esc, today, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers,
-  fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES,
+  fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES, addDays, daysLate, errText,
 } from './core.js';
 import { exportActions } from './exports.js';
 import { live } from './core.js';
 
-const OPEN = ['open', 'in_progress'];
-const FILTER_KEYS = ['q', 'project', 'owner', 'status', 'priority', 'type', 'sap_state', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting'];
+const OPEN = ['open', 'in_progress', 'waiting'];
+const FILTER_KEYS = ['q', 'project', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view'];
 
 // Compact row used on the dashboard and in meeting pages.
 export function actionRow(a, { showProject = true } = {}) {
   return `<button type="button" class="list-card action-card" data-action="${a.id}">
-    <span class="grow"><span class="row wrap" style="gap:6px"><span class="ref">${esc(a.ref)}</span>${typeBadge(a)}${statusBadge(a)}</span>
+    <span class="grow"><span class="row wrap" style="gap:6px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}</span>
       <span class="desc">${esc(a.description)}</span>
       <span class="small muted">${showProject && a.project_code ? `${esc(a.project_code)} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
     ${prioBadge(a.priority)}</button>`;
@@ -44,8 +44,6 @@ function buildQuery(f) {
   if (f.owner) x = f.owner === 'none' ? x.is('owner_id', null) : x.eq('owner_id', f.owner === 'me' ? state.profile.id : f.owner);
   if (f.status) x = x.in('status', f.status.split(','));
   if (f.priority) x = x.in('priority', f.priority.split(','));
-  if (f.type) x = x.eq('type', f.type);
-  if (f.sap_state) x = x.eq('sap_state', f.sap_state);
   if (f.overdue) x = x.eq('overdue', true);
   if (f.due_from) x = x.gte('due_date', f.due_from);
   if (f.due_to) x = x.lte('due_date', f.due_to);
@@ -53,7 +51,7 @@ function buildQuery(f) {
   if (f.meeting) x = x.eq('meeting_id', f.meeting);
   if (f.q) {
     const s = f.q.replace(/[%,()*]/g, ' ').trim();
-    if (s) x = x.or(`description.ilike.*${s}*,ref.ilike.*${s}*,equipment.ilike.*${s}*,sap_number.ilike.*${s}*`);
+    if (s) x = x.or(`description.ilike.*${s}*,ref.ilike.*${s}*,equipment.ilike.*${s}*`);
   }
   return x.order('due_date', { ascending: true, nullsFirst: false }).order('number', { ascending: true }).limit(2000);
 }
@@ -64,8 +62,6 @@ export function describeFilters(f) {
   if (f.owner) parts.push(`${t('owner')}: ${f.owner === 'me' ? personName(state.profile.id) : f.owner === 'none' ? t('unassigned') : personName(f.owner)}`);
   if (f.status) parts.push(`${t('status')}: ${f.status.split(',').map(statusLabel).join(', ')}`);
   if (f.priority) parts.push(`${t('priority')}: ${f.priority.split(',').map(prioLabel).join(', ')}`);
-  if (f.type) parts.push(`${t('type')}: ${f.type === 'sap' ? 'SAP' : t('typeInternal')}`);
-  if (f.sap_state) parts.push(`SAP: ${t(`sap_${f.sap_state}`)}`);
   if (f.overdue) parts.push(t('overdue'));
   if (f.due_from || f.due_to) parts.push(`${t('due')}: ${f.due_from ? fmtDate(f.due_from) : '…'} → ${f.due_to ? fmtDate(f.due_to) : '…'}`);
   if (f.closed_from) parts.push(`${t('closedSince')} ${fmtDate(f.closed_from)}`);
@@ -80,8 +76,10 @@ export async function renderActions(params) {
   const canCreate = managedProjects().length > 0;
   const sel = (name, opts, cur) => `<select class="input" name="${name}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const statusSet = new Set((f.status || '').split(',').filter(Boolean));
+  const view = ['board', 'due'].includes(f.view) ? f.view : 'list';
   render('actions', `<div class="page-head"><div><h1>${esc(t('actions'))}</h1><p class="muted" id="count">…</p></div>
       <div class="row wrap">
+        <div class="seg view-seg" role="radiogroup" aria-label="${esc(t('viewLabel'))}">${[['list', 'actions', t('viewList')], ['board', 'board', t('viewBoard')], ['due', 'calendar', t('viewDue')]].map(([k, ic, l]) => `<label><input type="radio" name="view" value="${k}" ${view === k ? 'checked' : ''}><span>${icon(ic)}${esc(l)}</span></label>`).join('')}</div>
         <div style="position:relative"><button class="btn" type="button" id="exportBtn" aria-haspopup="true" aria-expanded="false">${icon('download')}${esc(t('export'))}</button>
           <div class="menu" id="exportMenu" hidden>${[['xlsx', 'Excel (.xlsx)'], ['csv', 'CSV'], ['pdf', 'PDF'], ['docx', 'Word (.docx)']].map(([k, l]) => `<button class="btn ghost" type="button" data-fmt="${k}">${icon('file')}${esc(l)}</button>`).join('')}</div></div>
         ${canCreate ? `<button class="btn primary" type="button" id="newAction">${icon('plus')}${esc(t('newAction'))}</button>` : ''}
@@ -92,10 +90,9 @@ export async function renderActions(params) {
       ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span>${sel('project', [['', t('all')], ...projects.map((p) => [p.id, p.code])], f.project)}</label>` : ''}
       <label class="field"><span class="lbl">${esc(t('owner'))}</span>${sel('owner', [['', t('all')], ['me', t('me')], ['none', t('unassigned')], ...owners.map((p) => [p.id, p.full_name || p.username])], f.owner)}</label>
       <label class="field"><span class="lbl">${esc(t('priority'))}</span>${sel('priority', [['', t('all')], ...PRIORITIES.map((p) => [p, prioLabel(p)])], f.priority)}</label>
-      <label class="field"><span class="lbl">${esc(t('type'))}</span>${sel('type', [['', t('all')], ['internal', t('typeInternal')], ['sap', 'SAP']], f.type)}</label>
       <label class="field"><span class="lbl">${esc(t('dueFrom'))}</span><input class="input" type="date" name="due_from" value="${esc(f.due_from || '')}"></label>
       <label class="field"><span class="lbl">${esc(t('dueTo'))}</span><input class="input" type="date" name="due_to" value="${esc(f.due_to || '')}"></label>
-      <fieldset class="f-status"><legend>${esc(t('status'))}</legend><div class="chips">
+      <fieldset class="f-status${view === 'list' ? '' : ' board-mode'}"><legend>${esc(t('status'))}</legend><div class="chips">
         ${STATUSES.map((s) => `<button type="button" class="chip" data-status="${s}" aria-pressed="${statusSet.has(s)}">${esc(statusLabel(s))}</button>`).join('')}
         <button type="button" class="chip late-chip" data-overdue aria-pressed="${Boolean(f.overdue)}">${icon('late')}${esc(t('overdue'))}</button></div></fieldset>
       <div class="f-clear"><button class="btn ghost" type="button" id="clearF">${esc(t('clearFilters'))}</button></div>
@@ -111,9 +108,10 @@ export async function renderActions(params) {
     document.getElementById('activeF').textContent = desc.length ? `${t('filtersOn')}: ${desc.join(' · ')}` : '';
     const fc = document.getElementById('fCount'); fc.hidden = !desc.length; fc.textContent = desc.length;
     const list = document.getElementById('list');
-    try { rows = await q(buildQuery(f)); }
+    try { rows = view === 'list' ? await q(buildQuery(f)) : await boardRows(f, view); }
     catch (e) { list.innerHTML = `<div class="card empty">${esc(String(e.message || e))}</div>`; return; }
     document.getElementById('count').textContent = t('nActions', { n: rows.length });
+    if (view !== 'list') { list.innerHTML = board(rows, view, projects.length > 1); bindBoard(list, rows, view, load); return; }
     list.innerHTML = rows.length ? table(rows, projects.length > 1) : `<div class="card empty">${icon('actions')}<p>${esc(t('noActionsMatch'))}</p></div>`;
     bindActionCards(list, load);
   };
@@ -132,6 +130,7 @@ export async function renderActions(params) {
     if (set.size) f.status = STATUSES.filter((s) => set.has(s)).join(','); else delete f.status;
     load();
   }));
+  document.querySelectorAll('[name=view]').forEach((r) => (r.onchange = () => { f.view = r.value === 'list' ? undefined : r.value; if (!f.view) delete f.view; writeFilters(f); renderActions(new URLSearchParams(location.hash.split('?')[1] || '')); }));
   form.querySelector('[data-overdue]').onclick = (e) => {
     const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on));
     if (on) f.overdue = '1'; else delete f.overdue; load();
@@ -152,7 +151,7 @@ export async function renderActions(params) {
 function table(rows, showProject) {
   const tr = (a) => `<tr data-action="${a.id}" tabindex="0">
     <td class="num nowrap"><strong>${esc(a.ref)}</strong></td>
-    <td><span class="desc">${esc(a.description)}</span>${a.equipment || a.type === 'sap' ? `<span class="row wrap small muted" style="gap:6px;margin-top:2px">${typeBadge(a)}${a.equipment ? esc(a.equipment) : ''}</span>` : ''}</td>
+    <td><span class="desc">${esc(a.description)}</span>${a.equipment ? `<span class="small muted" style="display:block;margin-top:2px">${esc(a.equipment)}</span>` : ''}</td>
     ${showProject ? `<td class="nowrap">${esc(a.project_code)}</td>` : ''}
     <td>${esc(a.owner_name || '—')}</td>
     <td class="num nowrap">${esc(fmtDate(a.due_date))}</td>
@@ -182,7 +181,6 @@ export async function actionDialog(opts = {}) {
     .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
   const opt = (list, cur, lbl) => list.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(lbl(v))}</option>`).join('');
   const pre = opts.prefill || {}; // e.g. a follow-on action from a reviewed one
-  const sapOn = (a?.type || pre.type || 'internal') === 'sap';
 
   const details = editable ? `
     ${!a && projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
@@ -193,29 +191,12 @@ export async function actionDialog(opts = {}) {
       <label class="field"><span class="lbl">${esc(t('priority'))}</span><select class="input" name="priority">${opt(PRIORITIES, a?.priority || pre.priority || 'medium', prioLabel)}</select></label>
     </div>
     <label class="field"><span class="lbl">${esc(t('ownerText'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="owner_text" value="${esc(a?.owner_text || pre.owner_text || '')}" placeholder="${esc(t('ownerTextPh'))}"><span class="hint">${esc(t('ownerTextHint'))}</span></label>
-    <div class="form-grid two">
-      <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>
-      <fieldset><legend>${esc(t('type'))}</legend><div class="seg" role="radiogroup">
-        <label><input type="radio" name="type" value="internal" ${!sapOn ? 'checked' : ''}><span>${esc(t('typeInternal'))}</span></label>
-        <label><input type="radio" name="type" value="sap" ${sapOn ? 'checked' : ''}><span>${icon('sap')}SAP</span></label></div></fieldset>
-    </div>
-    <fieldset class="sap-box" ${sapOn ? '' : 'hidden'}><legend>${icon('sap')} ${esc(t('sapDetails'))}</legend>
-      <div class="form-grid three">
-        <label class="field"><span class="lbl">${esc(t('sapObject'))}</span><select class="input" name="sap_object">${[['notification', t('sapNotification')], ['work_order', t('sapWorkOrder')]].map(([v, l]) => `<option value="${v}" ${(a?.sap_object || 'notification') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-        <label class="field"><span class="lbl">${esc(t('sapNotifType'))}</span><input class="input" name="sap_notif_type" value="${esc(a?.sap_notif_type || '')}" placeholder="M1, M2…" maxlength="4"></label>
-        <label class="field"><span class="lbl">${esc(t('sapPriority'))}</span><input class="input" name="sap_priority" value="${esc(a?.sap_priority || '')}" maxlength="4"></label>
-      </div>
-      <label class="field"><span class="lbl">${esc(t('sapShortText'))} <span class="opt" id="stCount"></span></span><input class="input" name="sap_short_text" maxlength="40" value="${esc(a?.sap_short_text || '')}"></label>
-      <label class="field"><span class="lbl">${esc(t('sapLongText'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="sap_long_text" rows="2" style="min-height:64px">${esc(a?.sap_long_text || '')}</textarea></label>
-      ${a ? `<div class="form-grid two">
-        <label class="field"><span class="lbl">${esc(t('sapState'))}</span><select class="input" name="sap_state">${['pending', 'exported', 'created', 'rejected'].map((s) => `<option value="${s}" ${a.sap_state === s ? 'selected' : ''}>${esc(t(`sap_${s}`))}</option>`).join('')}</select></label>
-        <label class="field"><span class="lbl">${esc(t('sapNumber'))}</span><input class="input num" name="sap_number" value="${esc(a.sap_number || '')}" inputmode="numeric"></label></div>` : ''}
-    </fieldset>` : `
+    <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>` : `
     <div class="readonly stack-sm">
       <p class="desc-lg">${esc(a.description)}</p>
       <dl class="facts"><div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
         <div><dt>${esc(t('priority'))}</dt><dd>${prioBadge(a.priority)}</dd></div>${a.equipment ? `<div><dt>${esc(t('equipment'))}</dt><dd>${esc(a.equipment)}</dd></div>` : ''}
-        ${a.type === 'sap' ? `<div><dt>SAP</dt><dd>${esc(t(`sap_${a.sap_state}`))}${a.sap_number ? ` · ${esc(a.sap_number)}` : ''}</dd></div>` : ''}</dl>
+</dl>
     </div>`;
 
   const statusPart = a && (manage || isOwner) ? `
@@ -234,7 +215,7 @@ export async function actionDialog(opts = {}) {
   const sub = a ? `${esc(projectById(a.project_id)?.code || '')}${a.meeting_title ? ` · ${esc(t('raisedIn'))} ${esc(a.meeting_title)} (${esc(fmtDate(a.meeting_date))})` : ''}` : '';
   const canSave = editable || isOwner;
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(title, sub)}
-    ${a ? `<div class="row wrap">${statusBadge(a)}${typeBadge(a)}</div>` : ''}
+    ${a ? `<div class="row wrap">${statusBadge(a)}</div>` : ''}
     ${details}${statusPart}${historyPart}
     <div class="dialog-foot">
       ${a && isAdmin() ? `<button class="btn danger" type="button" data-act="delete" style="margin-inline-end:auto">${icon('trash')}${esc(t('delete'))}</button>` : ''}
@@ -242,12 +223,7 @@ export async function actionDialog(opts = {}) {
       ${canSave ? `<button class="btn primary" type="submit">${esc(a ? t('save') : t('createAction'))}</button>` : ''}
     </div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    const sapBox = d.querySelector('.sap-box');
     if (!a && el.description) setTimeout(() => { el.description.focus(); el.description.setSelectionRange(el.description.value.length, el.description.value.length); }, 30);
-    d.querySelectorAll('[name=type]').forEach((r) => (r.onchange = () => { sapBox.hidden = el.type.value !== 'sap'; if (el.type.value === 'sap' && !el.sap_short_text.value) el.sap_short_text.value = el.description.value.slice(0, 40); count(); }));
-    const stc = d.querySelector('#stCount');
-    const count = () => { if (stc && el.sap_short_text) stc.textContent = `(${el.sap_short_text.value.length}/40)`; };
-    el.sap_short_text?.addEventListener('input', count); count();
     if (el.project_id) el.project_id.onchange = async () => {
       projectId = Number(el.project_id.value);
       const ms = await projectMembers(projectId); members.splice(0, members.length, ...ms);
@@ -261,22 +237,16 @@ export async function actionDialog(opts = {}) {
     });
     f.onsubmit = (e) => {
       e.preventDefault();
-      if (editable && el.type?.value === 'sap' && !el.sap_short_text.value.trim()) el.sap_short_text.value = el.description.value.trim().slice(0, 40);
       if (editable && !validate(f, {
         description: (v) => (v ? '' : t('required')),
-        sap_short_text: (v) => (el.type?.value === 'sap' && !v ? t('required') : ''),
       })) return;
       busy(f.querySelector('[type=submit]'), async () => {
         let saved = a;
         if (editable) {
           const row = {
             description: el.description.value.trim(), owner_id: el.owner_id.value || null, owner_text: el.owner_text.value.trim(), priority: el.priority.value,
-            equipment: el.equipment.value.trim(), type: el.type.value,
-            sap_object: el.type.value === 'sap' ? el.sap_object.value : null,
-            sap_notif_type: el.sap_notif_type.value.trim().toUpperCase(), sap_priority: el.sap_priority.value.trim(),
-            sap_short_text: el.sap_short_text.value.trim().slice(0, 40), sap_long_text: el.sap_long_text.value.trim(),
+            equipment: el.equipment.value.trim(),
           };
-          if (a && el.sap_state) Object.assign(row, { sap_state: el.type.value === 'sap' ? el.sap_state.value : null, sap_number: el.sap_number.value.trim() });
           if (!a) {
             Object.assign(row, { project_id: projectId, due_date: el.due_date.value || null, meeting_id: opts.meetingId || null, agenda_item_id: opts.agendaItemId || null });
             saved = await q(sb.from('actions').insert(row).select('id, ref').single());
@@ -296,4 +266,106 @@ export async function actionDialog(opts = {}) {
       });
     };
   }, 'wide');
+}
+
+// ───────── Kanban board ─────────
+// Status board: New (open, created in the last 7 days) · To do · In progress · Waiting · Done (last 14 days).
+// Due board: Overdue · This week · Next week · Later · No date (open actions only).
+const NEW_DAYS = 7, DONE_DAYS = 14;
+async function boardRows(f, view) {
+  const g = { ...f }; delete g.status; delete g.view;
+  const open = await q(buildQuery({ ...g, status: OPEN.join(',') }));
+  if (view === 'due') return open;
+  const done = await q(buildQuery({ ...g, overdue: undefined, status: 'done', closed_from: addDays(today(), -DONE_DAYS) }));
+  return [...open, ...(g.overdue ? [] : done)];
+}
+const endOfWeek = (iso) => { const d = new Date(`${iso}T12:00:00`); const wd = (d.getDay() + 6) % 7; return addDays(iso, 6 - wd); };
+function columnsFor(rows, view) {
+  const td = today();
+  const sorter = (a, b) => (Number(b.overdue) - Number(a.overdue)) || (a.overdue && b.overdue ? daysLate(b.due_date) - daysLate(a.due_date) : 0)
+    || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')) || a.number - b.number;
+  let cols;
+  if (view === 'due') {
+    const eow = endOfWeek(td), eonw = addDays(eow, 7);
+    cols = [
+      { key: 'overdue', title: t('colOverdue'), tone: 'late', test: (a) => a.due_date && a.due_date < td },
+      { key: 'week', title: t('colThisWeek'), tone: 'blue', test: (a) => a.due_date && a.due_date >= td && a.due_date <= eow },
+      { key: 'next', title: t('colNextWeek'), tone: 'indigo', test: (a) => a.due_date && a.due_date > eow && a.due_date <= eonw },
+      { key: 'later', title: t('colLater'), tone: 'slate', test: (a) => a.due_date && a.due_date > eonw },
+      { key: 'nodate', title: t('colNoDate'), tone: 'slate', test: (a) => !a.due_date },
+    ];
+  } else {
+    const recent = addDays(td, -NEW_DAYS);
+    cols = [
+      { key: 'new', title: t('colNew'), hint: t('colNewHint', { n: NEW_DAYS }), tone: 'blue', drop: 'open', test: (a) => a.status === 'open' && (a.created_at || '').slice(0, 10) >= recent },
+      { key: 'todo', title: t('colTodo'), tone: 'slate', drop: 'open', test: (a) => a.status === 'open' && (a.created_at || '').slice(0, 10) < recent },
+      { key: 'in_progress', title: t('st_in_progress'), tone: 'indigo', drop: 'in_progress', test: (a) => a.status === 'in_progress' },
+      { key: 'waiting', title: t('colWaiting'), tone: 'violet', drop: 'waiting', test: (a) => a.status === 'waiting' },
+      { key: 'done', title: t('colDone'), hint: t('colDoneHint', { n: DONE_DAYS }), tone: 'green', drop: 'done', test: (a) => a.status === 'done' },
+    ];
+  }
+  return cols.map((c) => ({ ...c, items: rows.filter(c.test).sort(sorter) }));
+}
+function boardCard(a, showProject) {
+  const mine = canManage(a.project_id) || a.owner_id === state.profile.id;
+  const late = a.overdue;
+  return `<article class="kb-card${late ? ' is-late' : ''}" data-action="${a.id}" ${mine && a.status !== 'cancelled' ? 'draggable="true"' : ''} tabindex="0" aria-label="${esc(`${a.ref} ${a.description}`)}">
+    <div class="kb-top"><span class="ref">${esc(a.ref)}</span>${prioBadge(a.priority)}</div>
+    <p class="kb-desc">${esc(a.description)}</p>
+    ${a.equipment ? `<p class="kb-eq small muted">${esc(a.equipment)}</p>` : ''}
+    <div class="kb-foot small"><span class="kb-owner">${esc(a.owner_name || t('unassigned'))}</span>
+      <span class="kb-due${late ? ' late' : ''}">${late ? `${icon('late')}${esc(t('lateBy', { n: daysLate(a.due_date) }))}` : a.due_date ? `${icon('soon')}${esc(fmtDate(a.due_date))}` : ''}</span></div>
+    ${showProject && a.project_code ? `<span class="kb-proj small muted">${esc(a.project_code)}</span>` : ''}
+  </article>`;
+}
+function board(rows, view, showProject) {
+  const cols = columnsFor(rows, view);
+  return `<p class="small muted kb-help">${esc(t(view === 'due' ? 'boardHelpDue' : 'boardHelp'))}</p>
+  <div class="kb" role="list">${cols.map((c) => `<section class="kb-col tone-${c.tone}" data-col="${c.key}" ${c.drop ? `data-drop="${c.drop}"` : ''} role="listitem" aria-label="${esc(c.title)}">
+    <header class="kb-head"><strong>${esc(c.title)}</strong><span class="kb-count num">${c.items.length}</span></header>
+    ${c.hint ? `<p class="kb-hint small muted">${esc(c.hint)}</p>` : ''}
+    <div class="kb-list">${c.items.map((a) => boardCard(a, showProject)).join('') || `<p class="kb-empty small muted">—</p>`}</div>
+  </section>`).join('')}</div>`;
+}
+function bindBoard(root, rows, view, reload) {
+  root.querySelectorAll('.kb-card').forEach((card) => {
+    const open = () => { const a = rows.find((x) => x.id === card.dataset.action); if (a) actionDialog({ action: a, onSaved: reload }); };
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    card.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', card.dataset.action); e.dataTransfer.effectAllowed = 'move'; card.classList.add('dragging'); root.classList.add('kb-dragging'); });
+    card.addEventListener('dragend', () => { card.classList.remove('dragging'); root.classList.remove('kb-dragging'); root.querySelectorAll('.kb-col').forEach((c) => c.classList.remove('drop-on')); });
+  });
+  if (view === 'due') return;
+  root.querySelectorAll('.kb-col[data-drop]').forEach((col) => {
+    col.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('drop-on'); });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drop-on'); });
+    col.addEventListener('drop', async (e) => {
+      e.preventDefault(); col.classList.remove('drop-on');
+      const a = rows.find((x) => x.id === e.dataTransfer.getData('text/plain'));
+      const to = col.dataset.drop;
+      if (!a || a.status === to) return;
+      let comment = '';
+      if (to === 'waiting') { comment = await reasonDialog(a); if (comment === null) return; }
+      const { error } = await sb.rpc('update_action_status', { p_action: a.id, p_status: to, p_due: a.due_date, p_comment: comment, p_meeting: null });
+      if (error) return toast(errText(error), true);
+      toast(t('movedTo', { r: a.ref, s: statusLabel(to) }));
+      reload();
+    });
+  });
+}
+// Moving to Waiting asks what the action is waiting for (kept in the history).
+function reasonDialog(a) {
+  return new Promise((resolve) => {
+    let value = null;
+    const d = openDialog(`<form method="dialog" class="stack" novalidate>${dialogHead(`${a.ref} · ${t('colWaiting')}`, esc(a.description))}
+      <label class="field"><span class="lbl">${esc(t('waitingFor'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="why" placeholder="${esc(t('waitingForPh'))}"></label>
+      <div class="chips">${['waitSpare', 'waitShutdown', 'waitContractor', 'waitPermit'].map((k) => `<button type="button" class="chip" data-why="${esc(t(k))}">${esc(t(k))}</button>`).join('')}</div>
+      <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('move'))}</button></div></form>`, (dd) => {
+      const f = dd.querySelector('form');
+      dd.querySelectorAll('[data-why]').forEach((b) => (b.onclick = () => { f.elements.why.value = b.dataset.why; f.elements.why.focus(); }));
+      f.onsubmit = () => { value = f.elements.why.value.trim(); };
+      setTimeout(() => f.elements.why.focus(), 30);
+    }, 'narrow');
+    d.addEventListener('close', () => resolve(value));
+  });
 }

@@ -31,6 +31,8 @@ const ICONS = {
   logout: '<path d="M14 4h3a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3"/><path d="M10 8l-4 4 4 4M6 12h9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  pause: '<circle class="tone" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>',
+  board: '<rect class="tone" x="3" y="4" width="5" height="16" rx="1.5"/><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>',
   sidebar: '<rect class="tone" x="3" y="4" width="6" height="16" rx="2"/><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M14 10l-2 2 2 2"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
@@ -85,18 +87,19 @@ export function fmtDur(sec) {
 }
 export const toLocalInput = (iso) => { const d = new Date(iso); return `${isoDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
-export const STATUSES = ['open', 'in_progress', 'done', 'cancelled'];
+export const STATUSES = ['open', 'in_progress', 'waiting', 'done', 'cancelled'];
+export const OPEN_ST = ['open', 'in_progress', 'waiting'];
 export const PRIORITIES = ['low', 'medium', 'high', 'critical'];
-const ST_ICON = { open: 'open', in_progress: 'progress', done: 'done', cancelled: 'cancelled' };
+const ST_ICON = { open: 'open', in_progress: 'progress', waiting: 'pause', done: 'done', cancelled: 'cancelled' };
 export const statusLabel = (s) => t(`st_${s}`);
 export const prioLabel = (p) => t(`pr_${p}`);
 export const prioLetter = (p) => t(`prl_${p}`);
 export function statusBadge(a) {
-  const late = a.overdue ?? (['open', 'in_progress'].includes(a.status) && a.due_date && a.due_date < today());
+  const late = a.overdue ?? (['open', 'in_progress', 'waiting'].includes(a.status) && a.due_date && a.due_date < today());
   return `<span class="badge st-${a.status}">${icon(ST_ICON[a.status])}${esc(statusLabel(a.status))}</span>${late ? ` <span class="badge late">${icon('late')}${esc(t('lateBy', { n: daysLate(a.due_date) }))}</span>` : ''}`;
 }
 export const prioBadge = (p) => `<span class="badge pr-${p}" title="${esc(prioLabel(p))}"><b aria-hidden="true">${esc(prioLetter(p))}</b>${esc(prioLabel(p))}</span>`;
-export const typeBadge = (a) => (a.type === 'sap' ? `<span class="badge sap">${icon('sap')}SAP${a.sap_number ? ` ${esc(a.sap_number)}` : ''}</span>` : '');
+export const typeBadge = () => ''; // SAP hand-off removed (kept so older imports still work)
 
 // ───────── Feedback ─────────
 export function toast(msg, isErr = false) {
@@ -172,11 +175,22 @@ function navItems() {
 export function langRow() {
   return `<div class="lang-row" role="group" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<button class="btn ghost" type="button" data-lang="${l}" lang="${l}" aria-pressed="${l === getLang()}">${LANG_NAMES[l]}</button>`).join('')}</div>`;
 }
+// Display size per device: compact / normal / large (scales the whole page).
+const SIZES = { compact: 0.9, normal: 1, large: 1.15 };
+export function displaySize() { try { return SIZES[localStorage.getItem('size')] ? localStorage.getItem('size') : 'normal'; } catch { return 'normal'; } }
+export function applySize(v = displaySize()) {
+  document.documentElement.style.zoom = SIZES[v] === 1 ? '' : String(SIZES[v]);
+  document.documentElement.dataset.size = v;
+}
+export function setSize(v) { try { localStorage.setItem('size', v); } catch { /* ignore */ } applySize(v); window.dispatchEvent(new Event('resize')); }
+export const sizeRow = () => `<div class="lang-row size-row" role="group" aria-label="${esc(t('displaySize'))}">${Object.keys(SIZES).map((k) => `<button class="btn ghost" type="button" data-size="${k}" aria-pressed="${k === displaySize()}" title="${esc(t(`size_${k}`))}"><span class="sz sz-${k}" aria-hidden="true">A</span><span class="sr">${esc(t(`size_${k}`))}</span></button>`).join('')}</div>`;
+applySize();
 function userMenu(id) {
   const p = state.profile;
   return `<div class="menu" id="${id}" hidden>
     <div class="menu-who"><strong>${esc(p.full_name || p.username)}</strong><div class="small muted">${esc(p.username)}</div></div>
     ${langRow()}
+    <div class="menu-label small muted">${esc(t('displaySize'))}</div>${sizeRow()}
     <a class="btn ghost" href="#/me">${icon('me')}${esc(t('myAccount'))}</a>
     <button class="btn ghost" type="button" data-act="logout">${icon('logout')}${esc(t('signOut'))}</button>
   </div>`;
@@ -244,6 +258,10 @@ export function bindShell() {
     menu.onclick = (e) => e.stopPropagation();
   });
   bindLang();
+  $app.querySelectorAll('[data-size]').forEach((b) => (b.onclick = () => {
+    setSize(b.dataset.size);
+    $app.querySelectorAll('[data-size]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.size === b.dataset.size)));
+  }));
   $app.querySelectorAll('[data-act=logout]').forEach((b) => (b.onclick = () => sb.auth.signOut()));
 }
 export function render(active, content) {

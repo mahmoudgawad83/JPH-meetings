@@ -277,6 +277,7 @@ export async function renderKpis(params) {
 
 // ───────── Dashboard tiles: today's KPIs per project ─────────
 export async function dashboardKpis(box, projectIds) {
+  if (!box) return;
   const all = projectIds.length ? await q(sb.from('project_kpis').select('*').in('project_id', projectIds).eq('active', true).order('position')) : [];
   if (!all.length) { box.innerHTML = ''; box.hidden = true; return; }
   box.hidden = false;
@@ -294,6 +295,7 @@ export async function dashboardKpis(box, projectIds) {
 
 // ───────── Dashboard charts: actions per project, overdue by owner, opened vs closed per week ─────────
 export async function dashboardCharts(box, projectIds) {
+  if (!box) return;
   if (!projectIds.length) { box.innerHTML = ''; return; }
   const since = addDays(today(), -56);
   const rows = await q(sb.from('actions_view').select('id, project_id, project_code, status, overdue, owner_name, created_at, closed_at').in('project_id', projectIds).limit(5000));
@@ -301,7 +303,7 @@ export async function dashboardCharts(box, projectIds) {
   const byProject = projectIds.map((pid) => {
     const r = rows.filter((a) => a.project_id === pid);
     return { code: projectById(pid)?.code || '?', late: r.filter((a) => a.overdue).length,
-      open: r.filter((a) => ['open', 'in_progress'].includes(a.status) && !a.overdue).length,
+      open: r.filter((a) => ['open', 'in_progress', 'waiting'].includes(a.status) && !a.overdue).length,
       closed: r.filter((a) => a.status === 'done' && a.closed_at && a.closed_at.slice(0, 10) >= monthAgo).length };
   });
   const owners = Object.entries(rows.filter((a) => a.overdue).reduce((m, a) => { const k = a.owner_name || t('unassigned'); m[k] = (m[k] || 0) + 1; return m; }, {}))
@@ -314,6 +316,7 @@ export async function dashboardCharts(box, projectIds) {
   const wLabel = (w) => new Date(`${w}T12:00:00`).toLocaleDateString(locale(), { day: '2-digit', month: 'short' });
   let tableMode = false;
   const draw = async () => {
+    if (!box.isConnected) return; // the user already left the dashboard
     destroyCharts();
     box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2 class="section-title">${esc(t('chartsTitle'))}</h2>
         <button class="btn ghost sm" type="button" id="dashTable" aria-pressed="${tableMode}">${icon(tableMode ? 'chart' : 'actions')}${esc(t(tableMode ? 'viewCharts' : 'viewTable'))}</button></div>

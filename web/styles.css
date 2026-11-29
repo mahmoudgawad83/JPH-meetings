@@ -512,3 +512,55 @@ body.run-mode .live-dot { bottom: var(--s4); }
   .side-collapsed .brand-mini { display: block; }
   .side-collapsed .sidebar .side-head .brand { padding: 4px 0; }
 }
+.badge.st-waiting { background: #EDE9FE; color: #5B21B6; }
+
+/* ───────── Kanban board ───────── */
+.view-seg { flex-wrap: nowrap; }
+.view-seg span { min-height: 40px; }
+.f-status.board-mode .chip[data-status] { display: none; }
+.kb-help { margin: 0 0 var(--s3); }
+.kb { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); gap: var(--s3); overflow-x: auto; padding-bottom: var(--s3); align-items: start; }
+.kb-col { background: var(--muted); border-radius: var(--r-md); padding: var(--s2); border-top: 4px solid #CBD5E1; min-height: 160px; transition: background var(--ease), box-shadow var(--ease); }
+.kb-col.tone-blue { border-top-color: #257de0; } .kb-col.tone-indigo { border-top-color: #6366F1; } .kb-col.tone-violet { border-top-color: #8B5CF6; }
+.kb-col.tone-green { border-top-color: #047857; } .kb-col.tone-late { border-top-color: var(--accent); } .kb-col.tone-slate { border-top-color: #94A3B8; }
+.kb-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 6px 4px; }
+.kb-count { min-width: 26px; text-align: center; padding: 1px 8px; border-radius: 999px; background: var(--surface); font-size: 13px; font-weight: 700; color: var(--text-2); }
+.kb-hint { padding: 0 6px 6px; }
+.kb-list { display: grid; gap: var(--s2); min-height: 40px; }
+.kb-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 10px 12px; display: grid; gap: 6px; cursor: pointer; box-shadow: 0 1px 2px rgba(15,23,42,.05); transition: box-shadow var(--ease), transform var(--ease), border-color var(--ease); }
+.kb-card:hover { box-shadow: var(--shadow); border-color: var(--border-strong); }
+.kb-card[draggable="true"] { cursor: grab; }
+.kb-card.dragging { opacity: .45; }
+.kb-card.is-late { border-inline-start: 4px solid var(--accent); }
+.kb-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.kb-top .badge { font-size: 11px; padding: 1px 6px; }
+.kb-desc { font-size: 14px; font-weight: 500; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.kb-eq { margin-top: -2px; }
+.kb-foot { display: flex; justify-content: space-between; gap: 6px; color: var(--text-2); align-items: center; }
+.kb-due { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.kb-due .icon { width: 14px; height: 14px; }
+.kb-due.late { color: var(--st-late-fg); font-weight: 700; }
+.kb-owner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-empty { text-align: center; padding: var(--s3) 0; }
+.kb-dragging .kb-col[data-drop] { box-shadow: inset 0 0 0 2px var(--border-strong); }
+.kb-col.drop-on { background: var(--primary-soft); box-shadow: inset 0 0 0 2px var(--primary) !important; }
+@media (max-width: 899px) { .kb { grid-auto-columns: minmax(78vw, 1fr); scroll-snap-type: x mandatory; } .kb-col { scroll-snap-align: start; } .view-seg span { padding: 0 8px; font-size: 13px; } }
+/* Display size switch */
+.menu-label { padding: 6px 12px 0; }
+.size-row .sz { font-weight: 700; line-height: 1; }
+.sz-compact { font-size: 13px; } .sz-normal { font-size: 16px; } .sz-large { font-size: 20px; }
+/* Desktop: all five board columns fit the width; scroll sideways only on smaller screens */
+@media (min-width: 1100px) { .kb { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow-x: visible; } }
+@media (min-width: 900px) and (max-width: 1099px) { .kb { grid-auto-columns: minmax(220px, 1fr); } }
+/* Board: cards stay inside their column */
+.kb-col, .kb-list, .kb-card { min-width: 0; }
+.kb-card { width: 100%; }
+.kb-foot { flex-wrap: wrap; }
+.kb-desc { overflow-wrap: anywhere; }
+/* Menu header: logo + name + collapse button fit in 248 px */
+@media (min-width: 1024px) {
+  .shell:not(.side-collapsed) .side-head .brand { gap: 8px; padding-inline: 4px; }
+  .shell:not(.side-collapsed) .side-head .brand-logo { height: 20px; }
+  .shell:not(.side-collapsed) .side-head .brand-sep { display: none; }
+  .shell:not(.side-collapsed) .side-head .brand-name { font-size: 13.5px; }
+}

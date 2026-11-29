@@ -222,7 +222,7 @@ async function loadMeeting(id) {
 // plus actions closed during this meeting (so they stay visible with their new status).
 async function loadFollowup(m) {
   const [open, closedHere] = await Promise.all([
-    q(sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress'])
+    q(sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress', 'waiting'])
       .or(`meeting_id.is.null,meeting_id.neq.${m.id}`).order('due_date', { ascending: true, nullsFirst: false }).order('number')),
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);
@@ -515,7 +515,7 @@ export async function renderRun(id) {
     return `<p class="run-sub">${esc(t('followupProgress', { n: followup.length - todo, total: followup.length }))} <span class="kbd-hint">${esc(t('kbdHint'))}</span></p>
       <div class="fu-list" role="list">${followup.map((a, i) => `<article class="fu-card${rv.has(a.id) ? ' reviewed' : ''}${a.overdue ? ' is-late' : ''}${i === focusIdx ? ' focused' : ''}" role="listitem" data-fu="${a.id}" data-idx="${i}" tabindex="-1">
         <div class="fu-main">
-          <div class="row wrap" style="gap:8px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}${typeBadge(a)}${rv.has(a.id) ? `<span class="badge reviewed-b">${icon('check')}${esc(t('reviewed'))}</span>` : ''}</div>
+          <div class="row wrap" style="gap:8px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}${rv.has(a.id) ? `<span class="badge reviewed-b">${icon('check')}${esc(t('reviewed'))}</span>` : ''}</div>
           <p class="fu-desc">${esc(a.description)}</p>
           <p class="fu-meta">${esc(a.owner_name || t('unassigned'))} · ${esc(t('due'))} <strong>${esc(fmtDate(a.due_date))}</strong>${a.equipment ? ` · ${esc(a.equipment)}` : ''}${a.meeting_title ? ` · ${esc(t('raisedIn'))} ${esc(fmtDate(a.meeting_date))}` : ''}</p>
           <button class="btn ghost sm fu-link" type="button" data-linked="${a.id}">${icon('plus')}${esc(t('linkedAction'))}</button>
@@ -578,7 +578,7 @@ export async function renderRun(id) {
       e.stopPropagation();
       const a = followup.find((x) => x.id === b.dataset.linked);
       actionDialog({ projectId: data.m.project_id, meetingId: id, agendaItemId: current, onSaved: refresh,
-        prefill: { description: `${t('followOn', { r: a.ref })} `, owner_id: a.owner_id, equipment: a.equipment, priority: a.priority, type: a.type } });
+        prefill: { description: `${t('followOn', { r: a.ref })} `, owner_id: a.owner_id, equipment: a.equipment, priority: a.priority } });
     }));
     $app.querySelectorAll('[data-fu]').forEach((c) => c.addEventListener('click', () => { focusIdx = Number(c.dataset.idx); markFocus(); }));
     if (!it) return;
@@ -667,7 +667,7 @@ export async function renderRun(id) {
   function stillOpenDialog(a) {
     openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(`${a.ref} · ${t('btnStillOpen')}`, esc(a.description))}
       <div class="form-grid two">
-        <label class="field"><span class="lbl">${esc(t('status'))}</span><select class="input" name="status">${['open', 'in_progress'].map((s) => `<option value="${s}" ${a.status === s ? 'selected' : ''}>${esc(statusLabel(s))}</option>`).join('')}</select></label>
+        <label class="field"><span class="lbl">${esc(t('status'))}</span><select class="input" name="status">${['open', 'in_progress', 'waiting'].map((s) => `<option value="${s}" ${a.status === s ? 'selected' : ''}>${esc(statusLabel(s))}</option>`).join('')}</select></label>
         <label class="field"><span class="lbl">${esc(t('newDue'))}</span><input class="input" type="date" name="due" value="${esc(a.due_date || '')}"></label>
       </div>
       <div class="chips">${[7, 14, 30].map((n) => `<button type="button" class="chip" data-plus="${n}">+${n} ${esc(t('days_short'))}</button>`).join('')}</div>

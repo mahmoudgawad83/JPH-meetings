@@ -15,14 +15,13 @@ const LIB = {
 };
 const NAVY = '253C8D', TEXT2 = '475569', BORDER = 'E2E8F0', STRIPE = 'F8FAFC';
 // Status fills from design-system/MASTER.md §2
-const ST_FILL = { open: ['E2E8F0', '334155'], in_progress: ['DBEAFE', '1E40AF'], done: ['D1FAE5', '065F46'], cancelled: ['F1F5F9', '64748B'] };
+const ST_FILL = { open: ['E2E8F0', '334155'], in_progress: ['DBEAFE', '1E40AF'], waiting: ['EDE9FE', '5B21B6'], done: ['D1FAE5', '065F46'], cancelled: ['F1F5F9', '64748B'] };
 const LATE = ['FFEDD5', '9A3412'];
 const PR_FILL = { low: ['E2E8F0', '334155'], medium: ['FEF3C7', '92400E'], high: ['FFEDD5', '9A3412'], critical: ['FEE2E2', '991B1B'] };
 const hex = (h) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 
-const isLate = (a) => a.overdue ?? (['open', 'in_progress'].includes(a.status) && a.due_date && a.due_date < today());
+const isLate = (a) => a.overdue ?? (['open', 'in_progress', 'waiting'].includes(a.status) && a.due_date && a.due_date < today());
 const statusText = (a) => statusLabel(a.status) + (isLate(a) ? ` · ${t('lateBy', { n: daysLate(a.due_date) })}` : '');
-const sapText = (a) => (a.type === 'sap' ? `SAP${a.sap_state ? ` · ${t(`sap_${a.sap_state}`)}` : ''}${a.sap_number ? ` · ${a.sap_number}` : ''}` : t('typeInternal'));
 
 function columns() {
   return [
@@ -34,7 +33,6 @@ function columns() {
     { key: 'due', h: t('due'), w: 12, v: (a) => a.due_date || '' },
     { key: 'priority', h: t('priority'), w: 11, v: (a) => prioLabel(a.priority) },
     { key: 'status', h: t('status'), w: 18, v: (a) => statusText(a) },
-    { key: 'type', h: t('type'), w: 18, v: (a) => sapText(a) },
     { key: 'raised', h: t('raisedIn'), w: 26, v: (a) => (a.meeting_title ? `${a.meeting_title} (${fmtDate(a.meeting_date)})` : '') },
     { key: 'created', h: t('createdOn'), w: 12, v: (a) => (a.created_at || '').slice(0, 10) },
     { key: 'closed', h: t('closedOn'), w: 12, v: (a) => (a.closed_at || '').slice(0, 10) },
@@ -147,11 +145,11 @@ const tableStyles = {
 async function actionsPdf(rows, title, meta) {
   const doc = await newPdf('landscape');
   const y = await pdfHeader(doc, title, meta);
-  const cols = columns().filter((c) => !['created', 'closed', 'type'].includes(c.key));
+  const cols = columns().filter((c) => !['created', 'closed'].includes(c.key));
   doc.autoTable({
     ...tableStyles, startY: y,
     head: [cols.map((c) => c.h)],
-    body: rows.map((a) => cols.map((c) => (c.key === 'due' ? fmtDate(a.due_date) : c.key === 'ref' && a.type === 'sap' ? `${a.ref}\nSAP${a.sap_number ? ` ${a.sap_number}` : ''}` : c.v(a)))),
+    body: rows.map((a) => cols.map((c) => (c.key === 'due' ? fmtDate(a.due_date) : c.v(a)))),
     columnStyles: { 0: { cellWidth: 20, fontStyle: 'bold' }, 1: { cellWidth: 18 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 28 }, 4: { cellWidth: 30 }, 5: { cellWidth: 20 }, 6: { cellWidth: 18 }, 7: { cellWidth: 28 }, 8: { cellWidth: 34 } },
     didParseCell: (h) => {
       if (h.section !== 'body') return;
@@ -188,7 +186,7 @@ async function saveDocx(D, sections, name) {
 async function actionsDocx(rows, title, meta) {
   const D = await docxLib();
   const cols = columns().filter((c) => !['created', 'closed', 'project', 'raised'].includes(c.key));
-  const widths = { ref: 9, description: 33, equipment: 12, owner: 13, due: 9, priority: 8, status: 9, type: 7 };
+  const widths = { ref: 9, description: 38, equipment: 12, owner: 13, due: 9, priority: 8, status: 11 };
   const usable = 16838 - 1440; // A4 landscape width minus margins, in twips
   const table = new D.Table({
     width: { size: usable, type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED,

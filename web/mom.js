@@ -83,7 +83,7 @@ export function minutesModel(data, { people = {}, tz } = {}) {
       const st = kpiStatus(k, v?.value);
       return { cells: [k.name, kpiNum(k, v?.value, lang), kpiTarget(k, lang), st === 'none' ? '' : tt(`kst_${st}`), v?.comment || ''], st };
     }),
-    actions: raised.map((a) => [`${a.ref} · ${a.description}${a.type === 'sap' ? ' (SAP)' : ''}`, a.owner_name || '—', a.due_date ? ddmmyyyy(a.due_date) : tt('tbd')]),
+    actions: raised.map((a) => [`${a.ref} · ${a.description}`, a.owner_name || '—', a.due_date ? ddmmyyyy(a.due_date) : tt('tbd')]),
     next: { date: ddmmyyyy(m.next_meeting_at), time: clock(m.next_meeting_at, lang), location: m.next_location || '', objective: m.next_objective || '' },
     draft: m.status !== 'closed',
   };

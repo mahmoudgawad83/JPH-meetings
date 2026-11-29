@@ -8,7 +8,7 @@ import {
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
-import { live, stopLive } from './core.js';
+import { live, stopLive, displaySize, setSize } from './core.js';
 
 const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
@@ -118,17 +118,17 @@ async function renderDashboard() {
   if (!projects.length) return render('dashboard', head + `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`);
   const pq = sel ? `&project=${sel}` : '';
   const tiles = [
-    ['open', 'open', t('openActions'), `#/actions?status=open,in_progress${pq}`],
+    ['open', 'open', t('openActions'), `#/actions?status=open,in_progress,waiting${pq}`],
     ['late', 'late', t('overdue'), `#/actions?overdue=1${pq}`],
-    ['soon', 'soon', t('dueThisWeek'), `#/actions?status=open,in_progress&due_from=${today()}&due_to=${addDays(today(), 7)}${pq}`],
+    ['soon', 'soon', t('dueThisWeek'), `#/actions?status=open,in_progress,waiting&due_from=${today()}&due_to=${addDays(today(), 7)}${pq}`],
     ['done', 'done', t('closedThisMonth'), `#/actions?status=done&closed_from=${today().slice(0, 8)}01${pq}`],
-    ['sap', 'sap', t('sapQueue'), `#/actions?type=sap&sap_state=pending${pq}`],
+    ['wait', 'pause', t('waitingTile'), `#/actions?status=waiting${pq}`],
   ];
   render('dashboard', head + `
     <section id="dashKpis" hidden></section>
     <section class="kpis" aria-label="${esc(t('keyFigures'))}">${tiles.map(([k, ic, lbl, href]) => `<a class="kpi${k === 'late' ? ' late' : ''}" href="${href}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></a>`).join('')}</section>
     <div class="dash-grid">
-      <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress">${esc(t('seeAll'))}</a></div><div id="myActions" class="stack-sm"><p class="muted">…</p></div></section>
+      <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress,waiting">${esc(t('seeAll'))}</a></div><div id="myActions" class="stack-sm"><p class="muted">…</p></div></section>
       <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="stack-sm"><p class="muted">…</p></div></section>
     </div>
     <section id="dashCharts"></section>`);
@@ -136,13 +136,13 @@ async function renderDashboard() {
   if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
 
   const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (sel) x = x.eq('project_id', sel); return x; };
-  const openSt = ['open', 'in_progress'];
+  const openSt = ['open', 'in_progress', 'waiting'];
   const queries = {
     open: base().in('status', openSt),
     late: base().eq('overdue', true),
     soon: base().in('status', openSt).gte('due_date', today()).lte('due_date', addDays(today(), 7)),
     done: base().eq('status', 'done').gte('closed_at', new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()),
-    sap: base().eq('type', 'sap').eq('sap_state', 'pending'),
+    wait: base().eq('status', 'waiting'),
   };
   const kpis = Promise.all(Object.entries(queries).map(async ([k, x]) => {
     const { count, error } = await x;
@@ -180,12 +180,15 @@ function renderMe() {
         <label class="check"><input type="checkbox" name="reminders" ${p.reminders ? 'checked' : ''}><span>${esc(t('remindersMe'))}</span></label>
         <button class="btn primary" type="submit">${esc(t('save'))}</button>
       </form>
+      <section class="card stack"><h2>${esc(t('displaySize'))}</h2><p class="small muted">${esc(t('displaySizeHint'))}</p>
+        <div class="seg" role="radiogroup" aria-label="${esc(t('displaySize'))}">${['compact', 'normal', 'large'].map((k) => `<label><input type="radio" name="size" value="${k}" ${displaySize() === k ? 'checked' : ''}><span>${esc(t(`size_${k}`))}</span></label>`).join('')}</div></section>
       <form class="card stack" id="pw" novalidate>
         <h2>${esc(t('password'))}</h2>
         <label class="field"><span class="lbl">${esc(t('newPassword'))}</span><input class="input" type="password" name="password" autocomplete="new-password"><span class="hint">${esc(t('passwordHint'))}</span></label>
         <button class="btn" type="submit">${icon('key')}${esc(t('setPassword'))}</button>
       </form>
     </div>`);
+  document.querySelectorAll('[name=size]').forEach((r) => (r.onchange = () => setSize(r.value)));
   const f = document.getElementById('prefs');
   f.onsubmit = (e) => {
     e.preventDefault();

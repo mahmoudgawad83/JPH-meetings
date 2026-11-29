@@ -15,7 +15,7 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
     m.series_id ? sb.from('meeting_series').select('*').eq('id', m.series_id).maybeSingle().then(must) : Promise.resolve(null),
   ]);
   const [open, closedHere] = await Promise.all([
-    sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress'])
+    sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress', 'waiting'])
       .or(`meeting_id.is.null,meeting_id.neq.${m.id}`).order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);

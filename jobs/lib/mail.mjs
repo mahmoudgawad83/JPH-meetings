@@ -6,7 +6,7 @@ const C = {
   bg: '#F8FAFC', card: '#FFFFFF', border: '#E2E8F0', text: '#1E293B', text2: '#475569', navy: '#253C8D',
   soft: '#EAF0FB', cyan: '#00BBED', lateBg: '#FFEDD5', lateFg: '#9A3412',
 };
-const ST = { open: ['#E2E8F0', '#334155'], in_progress: ['#DBEAFE', '#1E40AF'], done: ['#D1FAE5', '#065F46'], cancelled: ['#F1F5F9', '#64748B'] };
+const ST = { open: ['#E2E8F0', '#334155'], in_progress: ['#DBEAFE', '#1E40AF'], waiting: ['#EDE9FE', '#5B21B6'], done: ['#D1FAE5', '#065F46'], cancelled: ['#F1F5F9', '#64748B'] };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const font = 'font-family:Inter,Segoe UI,Arial,sans-serif;';
 

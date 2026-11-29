@@ -339,7 +339,7 @@ begin
   new.updated_at := now();
   if new.status in ('done','cancelled') and (tg_op = 'INSERT' or old.status not in ('done','cancelled')) then
     new.closed_at := now();
-  elsif new.status in ('open','in_progress') then
+  elsif new.status in ('open','in_progress','waiting') then
     new.closed_at := null; new.closed_meeting_id := null;
   end if;
   return new;
@@ -368,7 +368,7 @@ create or replace view public.actions_view with (security_invoker = true) as
     p.code as project_code, p.name as project_name,
     o.full_name as owner_name,
     m.title as meeting_title, m.starts_at as meeting_date,
-    (a.status in ('open','in_progress') and a.due_date is not null
+    (a.status in ('open','in_progress','waiting') and a.due_date is not null
        and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
   from public.actions a
   join public.projects p on p.id = a.project_id
@@ -584,7 +584,7 @@ begin
   new.updated_at := now();
   if new.status in ('done','cancelled') and (tg_op = 'INSERT' or old.status not in ('done','cancelled')) then
     new.closed_at := now();
-  elsif new.status in ('open','in_progress') then
+  elsif new.status in ('open','in_progress','waiting') then
     new.closed_at := null; new.closed_meeting_id := null;
   end if;
   return new;
@@ -597,7 +597,7 @@ create view public.actions_view with (security_invoker = true) as
     p.code as project_code, p.name as project_name,
     coalesce(o.full_name, nullif(a.owner_text, '')) as owner_name,
     m.title as meeting_title, m.starts_at as meeting_date,
-    (a.status in ('open','in_progress') and a.due_date is not null
+    (a.status in ('open','in_progress','waiting') and a.due_date is not null
        and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
   from public.actions a
   join public.projects p on p.id = a.project_id
@@ -751,6 +751,11 @@ begin
   end if;
 end $$;
 
+
+
+-- ───────────────────────── Build 7: Waiting / blocked status ─────────────────────────
+alter table public.actions drop constraint if exists actions_status_check;
+alter table public.actions add constraint actions_status_check check (status in ('open','in_progress','waiting','done','cancelled'));
 
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;

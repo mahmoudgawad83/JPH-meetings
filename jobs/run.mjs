@@ -135,7 +135,7 @@ async function reminders() {
   const due = args.force === 'reminder' || (settings.email_reminders && nowMin >= toMinutes(settings.reminder_time) && nowMin < toMinutes(settings.reminder_time) + 180);
   if (!due) return;
   const until = addDays(today, settings.reminder_days_ahead ?? 2);
-  const rows = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress']).not('owner_id', 'is', null)
+  const rows = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']).not('owner_id', 'is', null)
     .lte('due_date', until).order('due_date').order('number'));
   const byOwner = new Map();
   for (const a of rows) { if (!byOwner.has(a.owner_id)) byOwner.set(a.owner_id, []); byOwner.get(a.owner_id).push({ ...a, days_late: daysLate(a.due_date), overdue: a.due_date < today }); }
@@ -154,7 +154,7 @@ async function reminders() {
       kpis([[t('overdue', {}, lang), late.length, late.length > 0], [t('mailDueSoon', { d: settings.reminder_days_ahead ?? 2 }, lang), soon.length]]),
       late.length ? h2(t('overdue', {}, lang)) + table(head, rowsOf(late), ['14%', '', '16%', '20%']) : '',
       soon.length ? h2(t('mailDueSoon', { d: settings.reminder_days_ahead ?? 2 }, lang)) + table(head, rowsOf(soon), ['14%', '', '16%', '20%']) : '',
-      button(`${APP}#/actions?owner=me&status=open,in_progress`, t('mailOpenMyActions', {}, lang)),
+      button(`${APP}#/actions?owner=me&status=open,in_progress,waiting`, t('mailOpenMyActions', {}, lang)),
       p(esc(t('mailReminderOff', {}, lang)), true),
     ].join('');
     const subject = t('mailReminderSubject', { late: late.length, soon: soon.length }, lang);
@@ -173,7 +173,7 @@ async function weekly() {
   const lang = settings.weekly_language || 'fr';
   const since = addDays(today, -7);
   const projects = must(await sb.from('projects').select('*').eq('active', true).order('code'));
-  const open = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress']));
+  const open = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']));
   const closed = must(await sb.from('actions_view').select('id, project_id').eq('status', 'done').gte('closed_at', `${since}T00:00:00Z`));
   const created = must(await sb.from('actions').select('id, project_id').gte('created_at', `${since}T00:00:00Z`));
   const meetings = must(await sb.from('meetings').select('id, project_id').eq('status', 'closed').gte('closed_at', `${since}T00:00:00Z`));
@@ -198,8 +198,8 @@ async function weekly() {
     p(esc(t('mailWeeklyIntro', { from: dmy(since, TZ), to: dmy(today, TZ) }, lang))),
     kpis([[t('openActions', {}, lang), open.length], [t('overdue', {}, lang), late.length, late.length > 0], [t('mailClosed7', {}, lang), closed.length], [t('mailNew7', {}, lang), created.length]]),
     h2(t('projects', {}, lang)),
-    table([t('project', {}, lang), t('openActions', {}, lang), t('overdue', {}, lang), t('mailClosed7', {}, lang), t('mailMeetings7', {}, lang), t('sapQueue', {}, lang)],
-      projects.map((pr) => [`<b>${esc(pr.code)}</b><br><span style="color:#475569;font-size:12px">${esc(pr.name)}</span>`, n(open, pr.id), n(late, pr.id) ? `<b style="color:#9A3412">${n(late, pr.id)}</b>` : '0', n(closed, pr.id), n(meetings, pr.id), open.filter((a) => a.project_id === pr.id && a.type === 'sap' && a.sap_state === 'pending').length])),
+    table([t('project', {}, lang), t('openActions', {}, lang), t('overdue', {}, lang), t('mailClosed7', {}, lang), t('mailMeetings7', {}, lang)],
+      projects.map((pr) => [`<b>${esc(pr.code)}</b><br><span style="color:#475569;font-size:12px">${esc(pr.name)}</span>`, n(open, pr.id), n(late, pr.id) ? `<b style="color:#9A3412">${n(late, pr.id)}</b>` : '0', n(closed, pr.id), n(meetings, pr.id)])),
     kpiBlock,
     late.length ? h2(t('mailTopOverdue', { n: Math.min(late.length, 15) }, lang)) + table([t('ref', {}, lang), t('description', {}, lang), t('owner', {}, lang), t('due', {}, lang)],
       late.slice(0, 15).map((a) => [`<b style="white-space:nowrap">${esc(a.ref)}</b>`, esc(a.description), esc(a.owner_name || '—'), `${esc(dmy(a.due_date, TZ))}<br>${statusBadge(a, lang)}`]), ['14%', '', '22%', '20%']) : '',
