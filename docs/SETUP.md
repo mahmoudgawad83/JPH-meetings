@@ -63,7 +63,10 @@ Everything sent is listed in **Admin › E-mails**.
 
 ## 5. First use
 1. Open the app link, sign in with the admin login.
-2. **Admin → Projects**: create the 4 projects (code is used in action numbers, e.g. `SAP-0042`).
+2. **Admin → Projects**: create the projects (code is used in action numbers, e.g. `B78-0042`). In **Edit**,
+   set the project's blocs (e.g. Bloc 7, Bloc 8) and each bloc's row name in the SAP KPI file (e.g. `JESA-JPH-BLOC7`).
+   The **SAP** button sets the SAP KPI targets, direction, yellow limit and the Performance / Quality targets.
+   A `JPH` entry is created automatically for JPH-level actions (all projects and blocs; created by administrators).
 3. **Admin → Users**: create the logins and set each person's role per project.
 4. **Admin → Settings**: sender name, reminder time, weekly summary day and time.
 5. Install on a phone: Android Chrome → menu → **Install app**; iPhone Safari → Share → **Add to Home Screen**.

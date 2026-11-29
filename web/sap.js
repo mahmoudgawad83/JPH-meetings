@@ -1,0 +1,350 @@
+// SAP PM KPIs: settings per project, daily Excel upload (one file for every bloc), Performance / Quality figures,
+// KPI page tab, dashboard tiles and the meeting panel. Score rules are shared with the minutes and e-mails (mom.js).
+import { t, getLang, locale } from './i18n.js';
+import { kpiStatus, sapScore, sapName, sapFigures, sapFigStatus, SAP_GROUPS } from './mom.js';
+import {
+  sb, state, icon, esc, today, addDays, toast, busy, q, openDialog, dialogHead, canManage, isAdmin, activeProjects, projectById,
+  loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName, errText,
+} from './core.js';
+import { chartLib, track, destroyCharts, SERIES, kpiBadge, countUp } from './kpis.js';
+
+const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+const fmtV = (k, v) => (v === null || v === undefined || v === '' ? '—' : `${Number(v).toLocaleString(locale(), { maximumFractionDigits: k.decimals ?? 0, minimumFractionDigits: k.decimals ?? 0 })}${k.unit === '%' ? ' %' : k.unit ? ` ${k.unit}` : ''}`);
+const tgt = (k) => (k.target === null || k.target === undefined ? '—' : `${k.direction === 'lower' ? '≤' : '≥'} ${fmtV(k, k.target)}`);
+const pctTxt = (p) => (p === null || p === undefined ? '—' : `${p} %`);
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+
+export async function loadSapKpis(projectIds) {
+  if (!projectIds.length) return [];
+  return q(sb.from('sap_kpis').select('*').in('project_id', projectIds).order('position'));
+}
+async function loadSapValues(kpiIds, blocIds, from, to) {
+  if (!kpiIds.length || !blocIds.length) return [];
+  return q(sb.from('sap_values').select('*').in('sap_kpi_id', kpiIds).in('bloc_id', blocIds).gte('day', from).lte('day', to).limit(20000));
+}
+
+// ───────── Settings: targets, direction, yellow limit, counted or not; global targets ─────────
+export async function sapSetupDialog(projectId, onSaved) {
+  const project = projectById(projectId);
+  let rows = (await loadSapKpis([projectId])).map((k) => ({ ...k }));
+  const num = (v) => (v === null || v === undefined ? '' : String(v));
+  const row = (k, i) => `<tr data-i="${i}">
+    <td class="num"><strong>${esc(k.code)}</strong></td>
+    <td><input class="input" data-f="name_fr" value="${esc(k.name_fr)}" aria-label="${esc(t('nameFr'))} ${esc(k.code)}"><input class="input" data-f="name_en" value="${esc(k.name_en)}" aria-label="${esc(t('nameEn'))} ${esc(k.code)}" style="margin-top:4px"></td>
+    <td><input class="input" data-f="unit" value="${esc(k.unit)}" style="width:64px" aria-label="${esc(t('kpiUnit'))}"></td>
+    <td><select class="input" data-f="direction" aria-label="${esc(t('kpiBetter'))}"><option value="higher" ${k.direction === 'higher' ? 'selected' : ''}>${esc(t('kpiHigher'))}</option><option value="lower" ${k.direction === 'lower' ? 'selected' : ''}>${esc(t('kpiLower'))}</option></select></td>
+    <td><input class="input num" type="number" step="any" data-f="target" value="${esc(num(k.target))}" style="width:90px" aria-label="${esc(t('kpiTarget'))}"></td>
+    <td><input class="input num" type="number" step="any" data-f="warn" value="${esc(num(k.warn))}" style="width:90px" aria-label="${esc(t('sapYellow'))}"></td>
+    <td style="text-align:center"><input type="checkbox" data-f="counts" ${k.counts ? 'checked' : ''} aria-label="${esc(t('sapCounts'))}"></td>
+    <td style="text-align:center"><input type="checkbox" data-f="active" ${k.active ? 'checked' : ''} aria-label="${esc(t('active'))}"></td></tr>`;
+  const group = (g) => `<h3 class="sap-grp-h">${esc(t(`sap_${g}`))}</h3><div class="table-wrap"><table class="table sap-setup"><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))} (FR / EN)</th><th>${esc(t('kpiUnit'))}</th><th>${esc(t('kpiBetter'))}</th><th>${esc(t('kpiTarget'))}</th><th>${esc(t('sapYellow'))}</th><th>${esc(t('sapCounts'))}</th><th>${esc(t('active'))}</th></tr></thead>
+    <tbody>${rows.map((k, i) => (k.grp === g ? row(k, i) : '')).join('')}</tbody></table></div>`;
+  const blocs = blocsOf(projectId, true);
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('sapSetup'), `${esc(project?.code || '')} · ${esc(project?.name || '')}`)}
+    <div class="info">${icon('info')}<p class="small">${esc(t('sapSetupHelp'))}</p></div>
+    <div class="form-grid two">
+      <label class="field"><span class="lbl">${esc(t('sapTargetPerf'))}</span><input class="input num" type="number" min="0" max="100" name="perf" value="${esc(num(project?.sap_target_perf ?? 90))}"></label>
+      <label class="field"><span class="lbl">${esc(t('sapTargetQual'))}</span><input class="input num" type="number" min="0" max="100" name="qual" value="${esc(num(project?.sap_target_qual ?? 90))}"></label>
+    </div>
+    <div><h3 class="small-h">${esc(t('sapEntities'))}</h3><p class="small">${blocs.map((b) => `<span class="badge">${esc(b.name)} → ${b.sap_entity ? `<b>${esc(b.sap_entity)}</b>` : `<i>${esc(t('sapNoEntity'))}</i>`}</span>`).join(' ')}</p>
+      <p class="small muted">${esc(t('sapEntitiesHint'))}</p></div>
+    ${SAP_GROUPS.map(group).join('')}
+    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form');
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      d.querySelectorAll('tr[data-i]').forEach((tr) => {
+        const k = rows[Number(tr.dataset.i)];
+        tr.querySelectorAll('[data-f]').forEach((inp) => { k[inp.dataset.f] = inp.type === 'checkbox' ? inp.checked : inp.value; });
+      });
+      busy(f.querySelector('[type=submit]'), async () => {
+        const toNum = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
+        for (const k of rows) {
+          await q(sb.from('sap_kpis').update({ name_fr: String(k.name_fr).trim(), name_en: String(k.name_en).trim(), unit: String(k.unit).trim(), direction: k.direction,
+            target: toNum(k.target), warn: toNum(k.warn), counts: Boolean(k.counts), active: Boolean(k.active) }).eq('id', k.id).select('id'));
+        }
+        const { error } = await sb.rpc('set_sap_targets', { p_project: projectId, p_perf: toNum(f.elements.perf.value), p_qual: toNum(f.elements.qual.value) });
+        if (error) throw error;
+        Object.assign(project, { sap_target_perf: toNum(f.elements.perf.value) ?? 90, sap_target_qual: toNum(f.elements.qual.value) ?? 90 });
+        d.close(); toast(t('saved')); onSaved?.();
+      });
+    };
+  }, 'xwide');
+}
+
+// ───────── Template: one row per bloc (SAP row name), one column per KPI code ─────────
+export async function sapTemplate() {
+  await loadScript(EXCELJS);
+  const projects = activeProjects();
+  const kpis = await loadSapKpis(projects.map((p) => p.id));
+  const codes = [...new Map(kpis.filter((k) => k.active).map((k) => [k.code, k])).values()].sort((a, b) => a.position - b.position);
+  const wb = new window.ExcelJS.Workbook();
+  const ws = wb.addWorksheet('SAP KPI', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
+  ws.columns = [{ header: t('sapEntityCol'), key: 'e', width: 28 }, ...codes.map((k) => ({ header: `${k.code} ${sapName(k)}`, key: k.code, width: 16 }))];
+  ws.getRow(1).height = 60;
+  ws.getRow(1).eachCell((c, i) => {
+    const k = codes[i - 2];
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { wrapText: true, vertical: 'middle' };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: !k ? 'FF253C8D' : k.grp === 'performance' ? 'FF1F6FB2' : 'FF0E7C66' } };
+  });
+  // Only blocs linked to a row name (Admin › Projects); the others could not be matched on upload.
+  for (const p of projects) for (const b of blocsOf(p.id)) if (b.sap_entity) ws.addRow({ e: b.sap_entity });
+  const guide = wb.addWorksheet(t('sapGuide'));
+  guide.columns = [{ width: 110 }];
+  t('sapGuideText').split('\n').forEach((l) => guide.addRow([l]));
+  saveBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `SAP_KPI_template_${fileStamp()}.xlsx`);
+}
+
+// ───────── Reading an uploaded file ─────────
+const cellText = (c) => {
+  const v = c?.value;
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object') { if (v.richText) return v.richText.map((r) => r.text).join(''); if ('result' in v) return String(v.result ?? ''); if (v.text) return String(v.text); }
+  return String(v);
+};
+function cellNumber(c) {
+  let v = c?.value;
+  if (v && typeof v === 'object') v = 'result' in v ? v.result : v.richText ? v.richText.map((r) => r.text).join('') : v.text;
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return /%/.test(c.numFmt || '') ? Math.round(v * 10000) / 100 : v;
+  const s = String(v).trim().replace(/\s/g, '').replace(',', '.');
+  if (!s || /^(NA|N\/A|-|—)$/i.test(s)) return null;
+  const n = parseFloat(s.replace('%', ''));
+  return Number.isFinite(n) ? n : null;
+}
+// Returns { matched: [{ bloc, project, values: Map(code → value) }], unknownRows, columns: Map(col → code), missingCodes }
+export function parseSapSheet(wb, kpis) {
+  const codes = [...new Set(kpis.map((k) => k.code))];
+  const byName = new Map(kpis.flatMap((k) => [[norm(k.name_fr), k.code], [norm(k.name_en), k.code]]));
+  const codeOf = (txt) => {
+    const m = String(txt).trim().match(/^([A-Z]\d{2})\b/i);
+    if (m && codes.includes(m[1].toUpperCase())) return m[1].toUpperCase();
+    return byName.get(norm(txt)) || null;
+  };
+  let best = null;
+  wb.eachSheet((ws) => {
+    for (let r = 1; r <= Math.min(ws.rowCount, 15); r++) {
+      const cols = new Map();
+      ws.getRow(r).eachCell((c, ci) => { const code = codeOf(cellText(c)); if (code && ![...cols.values()].includes(code)) cols.set(ci, code); });
+      if (cols.size >= 3 && (!best || cols.size > best.cols.size)) best = { ws, header: r, cols };
+    }
+  });
+  if (!best) return null;
+  const blocs = state.blocs.filter((b) => b.active && b.sap_entity);
+  const entityCol = (() => { let ci = 1; best.ws.getRow(best.header).eachCell((c, i) => { if (/entit|entity|bloc/i.test(cellText(c)) && ci === 1) ci = i; }); return ci; })();
+  const matched = [], unknownRows = [];
+  for (let r = best.header + 1; r <= best.ws.rowCount; r++) {
+    const row = best.ws.getRow(r);
+    const name = cellText(row.getCell(entityCol)).trim();
+    if (!name) continue;
+    const bloc = blocs.find((b) => norm(b.sap_entity) === norm(name));
+    if (!bloc) { unknownRows.push(name); continue; }
+    const values = new Map();
+    for (const [ci, code] of best.cols) values.set(code, cellNumber(row.getCell(ci)));
+    matched.push({ bloc, project: projectById(bloc.project_id), values });
+  }
+  return { matched, unknownRows, columns: best.cols, missingCodes: codes.filter((c) => ![...best.cols.values()].includes(c)), sheet: best.ws.name };
+}
+
+// ───────── Upload dialog: file + day → preview → save ─────────
+export async function sapUploadDialog(onDone, day0 = today()) {
+  let parsed = null, kpis = [];
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('sapUpload'))}
+    <div class="info">${icon('info')}<p class="small">${esc(t('sapUploadHelp'))}</p></div>
+    <div class="form-grid two">
+      <label class="field"><span class="lbl">${esc(t('sapDay'))}</span><input class="input" type="date" name="day" value="${esc(day0)}" max="${today()}"></label>
+      <label class="field"><span class="lbl">${esc(t('sapFile'))}</span><input class="input" type="file" name="file" accept=".xlsx"></label>
+    </div>
+    <div id="sapPreview"></div>
+    <div class="dialog-foot"><button class="btn ghost" type="button" id="tplBtn" style="margin-inline-end:auto">${icon('download')}${esc(t('sapTemplate'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" disabled>${esc(t('sapSave'))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form'), box = d.querySelector('#sapPreview'), save = f.querySelector('[type=submit]');
+    d.querySelector('#tplBtn').onclick = (e) => busy(e.currentTarget, sapTemplate, t('preparing'));
+    f.elements.file.onchange = () => busy(save, async () => {
+      const file = f.elements.file.files[0]; if (!file) return;
+      await loadScript(EXCELJS);
+      const wb = new window.ExcelJS.Workbook();
+      try { await wb.xlsx.load(await file.arrayBuffer()); } catch { box.innerHTML = `<p class="err-box">${esc(t('sapBadFile'))}</p>`; return; }
+      kpis = await loadSapKpis([...new Set(state.blocs.map((b) => b.project_id))].filter((pid) => activeProjects().some((p) => p.id === pid)));
+      parsed = parseSapSheet(wb, kpis);
+      if (!parsed) { box.innerHTML = `<p class="err-box">${esc(t('sapNoColumns'))}</p>`; save.disabled = true; return; }
+      box.innerHTML = previewHtml(parsed, kpis);
+      save.disabled = !parsed.matched.some((m) => canManage(m.project?.id));
+    }, t('sapReading'));
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      if (!parsed) return;
+      const day = f.elements.day.value || today();
+      busy(save, async () => {
+        const rows = [];
+        for (const m of parsed.matched.filter((x) => canManage(x.project?.id))) {
+          for (const k of kpis.filter((x) => x.project_id === m.bloc.project_id)) {
+            if (!m.values.has(k.code)) continue;
+            rows.push({ sap_kpi_id: k.id, bloc_id: m.bloc.id, day, value: m.values.get(k.code) });
+          }
+        }
+        for (let i = 0; i < rows.length; i += 500) {
+          const { error } = await sb.from('sap_values').upsert(rows.slice(i, i + 500), { onConflict: 'sap_kpi_id,bloc_id,day' });
+          if (error) throw error;
+        }
+        d.close(); toast(t('sapSaved', { n: parsed.matched.filter((x) => canManage(x.project?.id)).length, d: fmtDate(day) })); onDone?.();
+      }, t('saving'));
+    };
+  }, 'xwide');
+}
+function previewHtml(p, kpis) {
+  const blocks = p.matched.map((m) => {
+    const ks = kpis.filter((k) => k.project_id === m.bloc.project_id && k.active);
+    const valueOf = (k) => (m.values.has(k.code) ? m.values.get(k.code) : null);
+    const sc = sapScore(ks, valueOf);
+    const allowed = canManage(m.project?.id);
+    return `<section class="card flat sap-prev"><div class="row wrap" style="justify-content:space-between"><strong>${esc(m.project?.code || '')} · ${esc(m.bloc.name)}</strong><span class="small muted">${esc(m.bloc.sap_entity)}</span></div>
+      ${allowed ? '' : `<p class="small" style="color:var(--danger)">${esc(t('sapNotAllowed'))}</p>`}
+      <div class="row wrap" style="gap:var(--s2);margin:var(--s2) 0">${SAP_GROUPS.map((g) => `<span class="badge kst-${sapFigStatus(sc[g].pct, m.project?.[g === 'performance' ? 'sap_target_perf' : 'sap_target_qual'])}">${esc(t(`sap_${g}`))} ${esc(pctTxt(sc[g].pct))} <span class="muted">(${sc[g].good}/${sc[g].n})</span></span>`).join('')}</div>
+      <div class="sap-chips">${ks.map((k) => { const v = valueOf(k); const st = kpiStatus(k, v); return `<span class="sap-chip kst-c-${st}" title="${esc(sapName(k))}"><b>${esc(k.code)}</b> ${esc(fmtV(k, v))}</span>`; }).join('')}</div></section>`;
+  }).join('');
+  return `<div class="stack-sm">
+    <p class="small">${esc(t('sapFound', { n: p.matched.length, c: p.columns.size, s: p.sheet }))}</p>
+    ${p.missingCodes.length ? `<p class="small muted">${esc(t('sapMissing', { c: p.missingCodes.join(', ') }))}</p>` : ''}
+    ${p.unknownRows.length ? `<details class="small"><summary>${esc(t('sapIgnored', { n: p.unknownRows.length }))}</summary><p class="muted">${p.unknownRows.map(esc).join(' · ')}</p></details>` : ''}
+    ${blocks || `<p class="err-box">${esc(t('sapNoBlocMatch'))}</p>`}</div>`;
+}
+
+// ───────── Figures of a project's blocs for a day ─────────
+async function figuresFor(projectId, blocIds, day, back = 0) {
+  const kpis = (await loadSapKpis([projectId])).filter((k) => k.active);
+  const values = await loadSapValues(kpis.map((k) => k.id), blocIds, addDays(day, -7 - back), day);
+  return { kpis, values };
+}
+function figCard(label, pct, target, delta, big) {
+  const st = sapFigStatus(pct, target);
+  return `<div class="sap-fig kst-b-${st}${big ? ' big' : ''}"><span class="sf-lbl">${esc(label)}</span>
+    <span class="sf-val num" data-count="${pct ?? ''}">${esc(pctTxt(pct))}</span>
+    <span class="sf-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, pct ?? 0))}%"></i><b style="left:${Math.min(100, Number(target))}%"></b></span>
+    <span class="sf-foot small">${esc(t('kpiTarget'))} ${esc(target)} %${delta ? ` · ${delta}` : ''}</span></div>`;
+}
+const deltaTxt = (now, before, lbl) => (now === null || before === null || before === undefined ? '' : `${now - before > 0 ? '↑' : now - before < 0 ? '↓' : '='} ${now - before > 0 ? '+' : ''}${now - before} ${lbl}`);
+
+// Meeting (KPIs of the day item) and minutes: one block per bloc. dataOnly → [{ bloc, day, perf, qual, off }] for documents.
+export async function sapPanel(box, { projectId, blocIds, day, big = false, dataOnly = false }) {
+  const project = projectById(projectId);
+  const blocs = blocIds.map((id) => state.blocs.find((b) => b.id === id)).filter(Boolean);
+  const { kpis, values } = await figuresFor(projectId, blocs.map((b) => b.id), day);
+  const lang = getLang();
+  const data = blocs.map((b) => {
+    const fig = sapFigures(kpis, values, b.id, day);
+    return { bloc: b, day: fig.day, perf: fig.score.performance, qual: fig.score.quality, off: [...fig.score.performance.off, ...fig.score.quality.off].map((k) => ({ k, code: k.code, name: sapName(k, lang), value: fmtV(k, fig.valueOf(k)), target: tgt(k) })) };
+  }).filter((x) => x.day);
+  if (dataOnly) return data.map((x) => ({ ...x, targets: { performance: project?.sap_target_perf ?? 90, quality: project?.sap_target_qual ?? 90 } }));
+  if (!box) return data;
+  if (!data.length) { box.innerHTML = blocs.some((b) => b.sap_entity) ? `<p class="small muted sap-none">${icon('info')} ${esc(t('sapNoData'))}</p>` : ''; return data; }
+  box.innerHTML = `<section class="sap-panel"><h3 class="small-h">${esc(t('sapTitle'))}</h3><div class="sap-panel-grid">${data.map((x) => `<article class="card flat sap-bloc">
+    <div class="row wrap" style="justify-content:space-between"><strong>${esc(x.bloc.name)}</strong><span class="small muted">${esc(fmtDate(x.day))}</span></div>
+    <div class="sap-figs">${figCard(t('sap_performance'), x.perf.pct, project?.sap_target_perf ?? 90, '', big)}${figCard(t('sap_quality'), x.qual.pct, project?.sap_target_qual ?? 90, '', big)}</div>
+    ${x.off.length ? `<details ${big ? '' : 'open'}><summary class="small">${esc(t('sapOffList', { n: x.off.length }))}</summary><ul class="sap-off small">${x.off.map((o) => `<li><b>${esc(o.code)}</b> ${esc(o.name)} · ${esc(o.value)} <span class="muted">(${esc(o.target)})</span></li>`).join('')}</ul></details>` : `<p class="small">${icon('done')} ${esc(t('sapAllOk'))}</p>`}
+  </article>`).join('')}</div></section>`;
+  countUp(box);
+  return data;
+}
+
+// ───────── Dashboard: Performance and Quality per bloc ─────────
+export async function dashboardSap(box, projectIds) {
+  if (!box) return;
+  const blocs = state.blocs.filter((b) => b.active && b.sap_entity && projectIds.includes(b.project_id));
+  if (!blocs.length) { box.hidden = true; box.innerHTML = ''; return; }
+  const kpis = (await loadSapKpis([...new Set(blocs.map((b) => b.project_id))])).filter((k) => k.active);
+  const values = await loadSapValues(kpis.map((k) => k.id), blocs.map((b) => b.id), addDays(today(), -14), today());
+  const tiles = blocs.map((b) => {
+    const ks = kpis.filter((k) => k.project_id === b.project_id);
+    const now = sapFigures(ks, values, b.id, today());
+    const prev = now.day ? sapFigures(ks, values, b.id, addDays(now.day, -1)) : null;
+    const p = projectById(b.project_id);
+    return { b, p, now, prev };
+  }).filter((x) => x.now.day);
+  if (!box.isConnected) return;
+  if (!tiles.length) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('sapTitle'))}</h2><a class="small" href="#/kpis?tab=sap">${esc(t('seeAll'))}</a></div>
+    <div class="sap-dash">${tiles.map(({ b, p, now, prev }) => `<a class="card sap-dash-card" href="#/kpis?tab=sap&project=${b.project_id}&bloc=${b.id}">
+      <div class="row wrap" style="justify-content:space-between"><strong>${esc(p?.code || '')}${blocsOf(b.project_id).length > 1 ? ` · ${esc(b.name)}` : ''}</strong><span class="small muted">${esc(fmtDate(now.day))}</span></div>
+      <div class="sap-figs">${figCard(t('sap_performance'), now.score.performance.pct, p?.sap_target_perf ?? 90, prev?.day ? deltaTxt(now.score.performance.pct, prev.score.performance.pct, t('sapVsPrev')) : '')}
+        ${figCard(t('sap_quality'), now.score.quality.pct, p?.sap_target_qual ?? 90, prev?.day ? deltaTxt(now.score.quality.pct, prev.score.quality.pct, t('sapVsPrev')) : '')}</div></a>`).join('')}</div>`;
+  countUp(box);
+}
+
+// ───────── KPI page, SAP tab ─────────
+export async function renderSapTab(body, { projectId, blocId, day, actions }) {
+  const project = projectById(projectId);
+  const bloc = state.blocs.find((b) => b.id === blocId);
+  const manage = canManage(projectId);
+  actions.innerHTML = `${manage ? `<button class="btn primary" type="button" id="sapUp">${icon('download')}${esc(t('sapUpload'))}</button>` : ''}
+    <button class="btn" type="button" id="sapTpl">${icon('file')}${esc(t('sapTemplate'))}</button>
+    ${manage ? `<button class="btn" type="button" id="sapSet">${icon('sliders')}${esc(t('sapSetup'))}</button>` : ''}
+    <button class="btn" type="button" id="sapXls">${icon('download')}Excel</button>`;
+  const reload = () => { location.hash = `#/kpis?tab=sap&project=${projectId}&bloc=${blocId}&day=${day}&r=${Date.now()}`; };
+  document.getElementById('sapUp')?.addEventListener('click', () => sapUploadDialog(reload, day));
+  document.getElementById('sapTpl').onclick = (e) => busy(e.currentTarget, sapTemplate, t('preparing'));
+  document.getElementById('sapSet')?.addEventListener('click', () => sapSetupDialog(projectId, reload));
+  if (!bloc) { body.innerHTML = `<div class="card empty"><p>${esc(t('noResults'))}</p></div>`; return; }
+  const kpis = (await loadSapKpis([projectId])).filter((k) => k.active);
+  const from = addDays(day, -29);
+  const values = await loadSapValues(kpis.map((k) => k.id), [blocId], addDays(from, -7), day);
+  const fig = sapFigures(kpis, values, blocId, day);
+  const prev = fig.day ? sapFigures(kpis, values, blocId, addDays(fig.day, -1)) : null;
+  const week = fig.day ? sapFigures(kpis, values, blocId, addDays(fig.day, -7)) : null;
+  const targets = { performance: project?.sap_target_perf ?? 90, quality: project?.sap_target_qual ?? 90 };
+  const delta = (g) => [prev?.day && prev.day !== fig.day ? deltaTxt(fig.score[g].pct, prev.score[g].pct, t('sapVsPrev')) : '', week?.day && week.day !== fig.day ? deltaTxt(fig.score[g].pct, week.score[g].pct, t('sapVsWeek')) : ''].filter(Boolean).join(' · ');
+  const days = Array.from({ length: 30 }, (_, i) => addDays(from, i));
+  const series = days.map((d) => { const f = sapFigures(kpis, values.filter((v) => v.day === d), blocId, d); return { d, perf: f.day ? f.score.performance.pct : null, qual: f.day ? f.score.quality.pct : null }; });
+  if (!body.isConnected) return;
+  body.innerHTML = `${!bloc.sap_entity ? `<div class="info" style="margin-top:var(--s4)">${icon('info')}<p class="small">${esc(t('sapNoEntityInfo'))}</p></div>` : ''}
+    ${fig.day ? `<p class="small muted" style="margin-top:var(--s4)">${esc(t('sapFiguresOf', { d: fmtDate(fig.day) }))}${fig.day !== day ? ` · ${esc(t('sapLatest'))}` : ''}</p>
+    <div class="sap-figs sap-figs-top">${SAP_GROUPS.map((g) => figCard(t(`sap_${g}`), fig.score[g].pct, targets[g], delta(g), true)).join('')}</div>
+    ${SAP_GROUPS.map((g) => `<h2 class="section-title">${esc(t(`sap_${g}`))} <span class="small muted">${esc(t('sapOnTarget', { n: fig.score[g].good, total: fig.score[g].n }))}</span></h2>
+      <div class="kpi-grid">${kpis.filter((k) => k.grp === g).map((k) => { const v = fig.valueOf(k); const st = kpiStatus(k, v); return `<article class="kpi-card kst-b-${st}"><div class="kpi-card-top"><strong><span class="muted">${esc(k.code)}</span> ${esc(sapName(k))}</strong>${kpiBadge(st)}</div>
+        <div class="kpi-big num">${esc(fmtV(k, v))}</div><p class="small muted">${esc(t('kpiTarget'))} ${esc(tgt(k))}${k.counts ? '' : ` · ${esc(t('sapNotCounted'))}`}</p></article>`; }).join('')}</div>`).join('')}`
+    : `<div class="card empty" style="margin-top:var(--s4)">${icon('chart')}<p>${esc(t('sapNoData'))}</p>${manage ? `<button class="btn primary" type="button" id="sapUp2">${esc(t('sapUpload'))}</button>` : ''}</div>`}
+    <h2 class="section-title">${esc(t('sapTrend'))}</h2>
+    <div class="row" style="justify-content:flex-end;margin-bottom:var(--s2)"><button class="btn ghost sm" type="button" id="sapTable" aria-pressed="false">${icon('actions')}${esc(t('viewTable'))}</button></div>
+    <div id="sapTrend"></div>`;
+  document.getElementById('sapUp2')?.addEventListener('click', () => sapUploadDialog(reload, day));
+  countUp(body);
+  const trend = document.getElementById('sapTrend');
+  let tableMode = false;
+  const draw = async () => {
+    destroyCharts();
+    if (tableMode) {
+      trend.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('day'))}</th><th>${esc(t('sap_performance'))}</th><th>${esc(t('sap_quality'))}</th></tr></thead><tbody>
+        ${[...series].reverse().filter((x) => x.perf !== null || x.qual !== null).map((x) => `<tr><td>${esc(fmtDate(x.d))}</td><td class="num kst-c-${sapFigStatus(x.perf, targets.performance)}">${esc(pctTxt(x.perf))}</td><td class="num kst-c-${sapFigStatus(x.qual, targets.quality)}">${esc(pctTxt(x.qual))}</td></tr>`).join('') || `<tr><td colspan="3" class="muted">—</td></tr>`}</tbody></table></div>`;
+      return;
+    }
+    trend.innerHTML = `<figure class="card kpi-chart wide"><figcaption><strong>${esc(t('sapTrend'))}</strong><span class="small muted">${esc(bloc.name)}</span></figcaption><div class="chart-box tall"><canvas role="img" aria-label="${esc(t('sapTrend'))}"></canvas></div></figure>`;
+    const C = await chartLib();
+    const line = (label, data, color) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2, tension: 0.25, spanGaps: true, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 2 });
+    track(new C(trend.querySelector('canvas'), { type: 'line', data: { labels: days.map((d) => new Date(`${d}T12:00:00`).toLocaleDateString(locale(), { day: '2-digit', month: 'short' })), datasets: [
+      line(t('sap_performance'), series.map((x) => x.perf), SERIES.blue), line(t('sap_quality'), series.map((x) => x.qual), SERIES.orange),
+      { label: t('kpiTarget'), data: days.map(() => Number(targets.performance)), borderColor: SERIES.target, borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0 }] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'top', align: 'start', labels: { boxWidth: 12, boxHeight: 12, useBorderRadius: true, borderRadius: 3 } }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${pctTxt(c.parsed.y)}` } } },
+        scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } }, y: { min: 0, max: 100, ticks: { callback: (v) => `${v} %` }, grid: { color: SERIES.grid } } } } }));
+  };
+  await draw();
+  const tb = document.getElementById('sapTable');
+  tb.onclick = () => { tableMode = !tableMode; tb.setAttribute('aria-pressed', String(tableMode)); tb.innerHTML = `${icon(tableMode ? 'chart' : 'actions')}${esc(t(tableMode ? 'viewCharts' : 'viewTable'))}`; draw(); };
+  document.getElementById('sapXls').onclick = (e) => busy(e.currentTarget, async () => {
+    await loadScript(EXCELJS);
+    const wb = new window.ExcelJS.Workbook(); const ws = wb.addWorksheet('SAP KPI', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
+    ws.columns = [{ header: t('day'), key: 'day', width: 12 }, { header: t('sap_performance'), key: 'perf', width: 14 }, { header: t('sap_quality'), key: 'qual', width: 14 },
+      ...kpis.map((k) => ({ header: `${k.code} ${sapName(k)}`, key: k.id, width: 16 }))];
+    ws.getRow(1).height = 48;
+    ws.getRow(1).eachCell((c) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF253C8D' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
+    const fills = { good: 'FFD1FAE5', warn: 'FFFEF3C7', bad: 'FFFFEDD5' };
+    for (const x of series) {
+      const dv = values.filter((v) => v.day === x.d); if (!dv.length) continue;
+      const row = ws.addRow({ day: new Date(`${x.d}T00:00:00Z`), perf: x.perf, qual: x.qual, ...Object.fromEntries(kpis.map((k) => [k.id, dv.find((v) => v.sap_kpi_id === k.id)?.value ?? null])) });
+      row.getCell(1).numFmt = 'dd/mm/yyyy';
+      kpis.forEach((k, i) => { const c = row.getCell(i + 4); const st = kpiStatus(k, c.value); if (fills[st]) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fills[st] } }; });
+      [[2, x.perf, targets.performance], [3, x.qual, targets.quality]].forEach(([ci, v, tg]) => { const st = sapFigStatus(v, tg); if (fills[st]) row.getCell(ci).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fills[st] } }; });
+    }
+    saveBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `SAP_KPI_${slug(project?.code)}_${slug(bloc.name)}_${fileStamp()}.xlsx`);
+  }, t('preparing'));
+}

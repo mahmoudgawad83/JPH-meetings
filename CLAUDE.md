@@ -4,12 +4,12 @@
 Meeting management for the JPH maintenance team: plan meetings with an agenda, run them on a
 projector (meeting mode), record actions and decisions, follow up open actions at the next meeting,
 dashboard with extractable action plan (Excel, CSV, PDF, Word), e-mails (minutes, reminders, weekly
-summary). SAP PM actions are flagged and handed to the planner via Excel. Full spec: `docs/SPEC.md`.
+summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spec: `docs/SPEC.md`.
 
 ## Decisions already made
-- CMMS is SAP PM; integration by Excel only for now (template to be defined later)
+- CMMS is SAP PM; SAP KPI figures come in by a daily Excel upload (one row per bloc)
 - Planner creates notifications / work orders in SAP
-- 4 projects, ~20 users each; daily meetings per project
+- 3 projects (blocs 7&8, 9, 10; Bloc 7 and Bloc 8 hold separate meetings), ~20 users each; daily meetings
 - English and French (UI, e-mails, exports)
 - Equipment / functional location = free text
 - Username + password accounts created by the admin, no SSO
@@ -57,5 +57,15 @@ summary). SAP PM actions are flagged and handed to the planner via Excel. Full s
   "KPIs of the day" agenda item (`agenda_items.is_kpi`, series option `include_kpis`). Charts: Chart.js 4.4.6 from jsDelivr,
   colours validated with the dataviz skill (blue #257de0, orange #f47230, aqua #00b894, late #c2410c), every chart has a
   "View as table" toggle. Documents write KPI targets as "min/max" (PDF fonts lack ≥ ≤).
+- Blocs (`blocs`, per project, `sap_entity` = row name in the SAP file). `actions.bloc_ids` / `meetings.bloc_ids` /
+  `meeting_series.bloc_ids` (int[]; meeting empty = all blocs). Trigger `actions_check_blocs` (one bloc filled in when the
+  project has one; `BLOC_REQUIRED` / `BAD_BLOC`). JPH level = project with `is_global` (code JPH): visible to everyone via
+  `my_project_ids()`, actions created by admins, shown in every list and meeting follow-up. `actions_view` adds
+  `is_global`, `bloc_names`. UI helpers in `core.js` (`blocsOf`, `blocChecks`, `readBlocs`, `levelHtml`, `globalProject`).
+- Daily KPI values are per bloc: `kpi_values` pk (kpi_id, bloc_id, day). Multi-bloc meetings expand KPIs as "KPI · Bloc".
+- SAP PM KPIs: `sap_kpis` (22 per project, seeded by `sap_kpis_seed`, codes P01–P14 performance, Q01–Q08 quality),
+  `sap_values` (kpi, bloc, day), `projects.sap_target_perf/qual` (`set_sap_targets`). Score rule `sapScore` / `sapFigures`
+  in `mom.js` (on target ÷ counted KPIs with target and value; latest upload ≤ day, 7 days back). UI and Excel upload
+  (header cells start with the code; rows matched on `sap_entity`) in `web/sap.js`.
 - Real-time: `live(tables, refresh)` in `core.js` (Supabase Realtime postgres_changes; tables are in the
   `supabase_realtime` publication via schema.sql). Refresh waits while the user types or a dialog is open; keeps scroll.

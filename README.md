@@ -1,8 +1,8 @@
 # JPH Meetings
 
 Web app (installable on phones and PCs) for the maintenance team to plan meetings, run them,
-record actions and decisions, follow actions up from one meeting to the next, and hand
-SAP-related actions to the planner. English and French.
+record actions and decisions, follow actions up from one meeting to the next, and follow daily KPIs
+and the SAP PM performance / quality figures per bloc. English and French.
 
 | Part | Where | Tech |
 |---|---|---|
@@ -28,4 +28,7 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ E-mails: minutes with the MOM PDF on close, daily reminder per person, weekly summary (Admin › E-mails log)
 - ✅ Daily KPIs per project (≤ 20): set up, entered in the daily meeting, trends, dashboard, minutes, weekly e-mail
 - ✅ Real-time screens, dashboard charts
-- ⏳ Next: SAP queue for planners
+- ✅ Kanban boards (status, due date), Waiting status, display size, collapsible menu
+- ✅ Blocs per project (meetings pick blocs; actions belong to blocs or to the JPH level, followed up everywhere)
+- ✅ Daily KPIs per bloc; SAP PM KPIs per bloc from a daily Excel upload → Performance and Quality figures
+  (KPI page tab, dashboard, meeting KPI item, minutes, weekly e-mail)

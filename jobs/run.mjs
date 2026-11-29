@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import { jsPDF } from 'jspdf';
 import { applyPlugin } from 'jspdf-autotable';
 import { t } from '../web/i18n.js';
-import { minutesModel, drawMinutesPdf, dmy, kpiStatus, kpiNum, kpiTarget } from '../web/mom.js';
+import { minutesModel, drawMinutesPdf, dmy, kpiStatus, kpiNum, kpiTarget, sapFigures, sapFigStatus } from '../web/mom.js';
 import { zonedParts, addDays, toMinutes, isoWeek } from './lib/time.mjs';
 import { emailEnabled, sendEmail } from './lib/email.mjs';
 import { loadMeetingData } from './lib/data.mjs';
@@ -100,6 +100,8 @@ async function minutesEmail(req) {
       [`<b>${esc(tt('chair'))}</b>`, esc(people[m.chair_id]?.full_name || '—')], [`<b>${esc(tt('momPrepared'))}</b>`, esc(M.info.preparedBy)]], ['38%']),
     M.objective ? h2(tt('objectiveLbl')) + p(esc(M.objective)) : '',
     M.kpis.length ? h2(tt('kpiItem')) + table([tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status')], M.kpis.map((k) => [esc(k.cells[0]), `<b>${esc(k.cells[1])}</b>`, esc(k.cells[2]), k.st === 'none' ? '' : badge(k.cells[3], KST[k.st])]), ['', '20%', '20%', '22%']) : '',
+    M.sap.length ? h2(tt('sapTitle')) + table([tt('bloc'), tt('sap_performance'), tt('sap_quality'), tt('sapOffTarget')], M.sap.map((x) => [`<b>${esc(x.cells[0])}</b><br><span style="color:#475569;font-size:12px">${esc(x.cells[1])}</span>`,
+      x.st[0] === 'none' ? esc(x.cells[2]) : badge(x.cells[2], KST[x.st[0]]), x.st[1] === 'none' ? esc(x.cells[3]) : badge(x.cells[3], KST[x.st[1]]), `<span style="font-size:12px">${esc(x.cells[4])}</span>`]), ['22%', '16%', '16%', '']) : '',
     h2(`${tt('decisions')} (${decisions.length})`), list(decisions),
     h2(`${tt('sec4').replace(/^\d+\.\s*/, '')} (${M.actions.length})`),
     M.actions.length ? table([tt('colAction'), tt('colOwner'), tt('colDue')], M.actions.map(([a, o, d]) => [esc(a), esc(o), esc(d)]), ['', '24%', '18%']) : p('—', true),
@@ -173,6 +175,22 @@ async function weekly() {
   const lang = settings.weekly_language || 'fr';
   const since = addDays(today, -7);
   const projects = must(await sb.from('projects').select('*').eq('active', true).order('code'));
+  // SAP PM: latest Performance / Quality per bloc, and the change over the week
+  const blocsAll = must(await sb.from('blocs').select('*').eq('active', true).order('position'));
+  const sapK = must(await sb.from('sap_kpis').select('*').eq('active', true));
+  const sapBlocs = blocsAll.filter((b) => b.sap_entity);
+  const sapV = sapK.length && sapBlocs.length ? must(await sb.from('sap_values').select('*').in('bloc_id', sapBlocs.map((b) => b.id)).gte('day', addDays(today, -15)).lte('day', today).limit(20000)) : [];
+  const fig = (v) => (v === null ? '—' : `${v} %`);
+  const sapRows = sapBlocs.map((b) => {
+    const pr = projects.find((x) => x.id === b.project_id); if (!pr) return null;
+    const ks = sapK.filter((k) => k.project_id === b.project_id);
+    const now = sapFigures(ks, sapV, b.id, today); if (!now.day) return null;
+    const before = sapFigures(ks, sapV, b.id, addDays(now.day, -7));
+    const cell = (g, tg) => { const v = now.score[g].pct, st = sapFigStatus(v, tg), d = before.day && v !== null && before.score[g].pct !== null ? v - before.score[g].pct : null;
+      return `${st === 'none' ? esc(fig(v)) : badge(fig(v), KST[st])}${d !== null ? `<br><span style="color:#475569;font-size:12px">${d > 0 ? '+' : ''}${d} ${esc(t('mailVsWeek', {}, lang))}</span>` : ''}`; };
+    return [`<b>${esc(pr.code)}</b> · ${esc(b.name)}<br><span style="color:#475569;font-size:12px">${esc(dmy(now.day, TZ))}</span>`, cell('performance', pr.sap_target_perf ?? 90), cell('quality', pr.sap_target_qual ?? 90)];
+  }).filter(Boolean);
+  const sapBlock = sapRows.length ? h2(t('sapTitle', {}, lang)) + table([t('bloc', {}, lang), t('sap_performance', {}, lang), t('sap_quality', {}, lang)], sapRows, ['', '25%', '25%']) : '';
   const open = must(await sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']));
   const closed = must(await sb.from('actions_view').select('id, project_id').eq('status', 'done').gte('closed_at', `${since}T00:00:00Z`));
   const created = must(await sb.from('actions').select('id, project_id').gte('created_at', `${since}T00:00:00Z`));
@@ -182,12 +200,13 @@ async function weekly() {
   const allKpis = must(await sb.from('project_kpis').select('*').eq('active', true).in('project_id', projects.map((x) => x.id)).order('position'));
   const kv = allKpis.length ? must(await sb.from('kpi_values').select('*').in('kpi_id', allKpis.map((k) => k.id)).gte('day', since).lte('day', today).order('day')) : [];
   const kpiBlock = !allKpis.length ? '' : h2(t('kpis', {}, lang)) + projects.filter((pr) => allKpis.some((k) => k.project_id === pr.id)).map((pr) => {
-    const rowsK = allKpis.filter((k) => k.project_id === pr.id).map((k) => {
-      const vs = kv.filter((v) => v.kpi_id === k.id && v.value !== null);
+    const bl = blocsAll.filter((x) => x.project_id === pr.id);
+    const rowsK = allKpis.filter((k) => k.project_id === pr.id).flatMap((k) => (bl.length ? bl : [null]).map((bb) => ({ k, bb }))).map(({ k, bb }) => {
+      const vs = kv.filter((v) => v.kpi_id === k.id && v.value !== null && (!bb || v.bloc_id === bb.id));
       const last = vs[vs.length - 1];
       const avg = vs.length ? vs.reduce((s2, v) => s2 + Number(v.value), 0) / vs.length : null;
       const st = kpiStatus(k, last?.value);
-      return [esc(k.name), `<b>${esc(kpiNum(k, last?.value, lang))}</b>`, esc(kpiNum(k, avg, lang)), esc(kpiTarget(k, lang)), st === 'none' ? '' : badge(t(`kst_${st}`, {}, lang), KST[st])];
+      return [esc(k.name) + (bb && bl.length > 1 ? `<br><span style="color:#475569;font-size:12px">${esc(bb.name)}</span>` : ''), `<b>${esc(kpiNum(k, last?.value, lang))}</b>`, esc(kpiNum(k, avg, lang)), esc(kpiTarget(k, lang)), st === 'none' ? '' : badge(t(`kst_${st}`, {}, lang), KST[st])];
     });
     return `<p style="margin:12px 0 6px;font-weight:700;color:#253C8D;font-family:Inter,Arial,sans-serif;font-size:14px">${esc(pr.code)} · ${esc(pr.name)}</p>`
       + table([t('kpis', {}, lang), t('mailKpiLast', {}, lang), t('mailKpiAvg', {}, lang), t('kpiTarget', {}, lang), t('status', {}, lang)], rowsK, ['', '16%', '16%', '16%', '20%']);
@@ -200,6 +219,7 @@ async function weekly() {
     h2(t('projects', {}, lang)),
     table([t('project', {}, lang), t('openActions', {}, lang), t('overdue', {}, lang), t('mailClosed7', {}, lang), t('mailMeetings7', {}, lang)],
       projects.map((pr) => [`<b>${esc(pr.code)}</b><br><span style="color:#475569;font-size:12px">${esc(pr.name)}</span>`, n(open, pr.id), n(late, pr.id) ? `<b style="color:#9A3412">${n(late, pr.id)}</b>` : '0', n(closed, pr.id), n(meetings, pr.id)])),
+    sapBlock,
     kpiBlock,
     late.length ? h2(t('mailTopOverdue', { n: Math.min(late.length, 15) }, lang)) + table([t('ref', {}, lang), t('description', {}, lang), t('owner', {}, lang), t('due', {}, lang)],
       late.slice(0, 15).map((a) => [`<b style="white-space:nowrap">${esc(a.ref)}</b>`, esc(a.description), esc(a.owner_name || '—'), `${esc(dmy(a.due_date, TZ))}<br>${statusBadge(a, lang)}`]), ['14%', '', '22%', '20%']) : '',

@@ -4,7 +4,7 @@ import { t, getLang } from './i18n.js';
 import { minutesModel, drawMinutesPdf, MOM_NAVY, MOM_GREY, MOM_LINE, KPI_FILL } from './mom.js';
 import {
   fmtDur, loadScript, saveBlob, fileStamp, slug, fmtDate, fmtDateLong, fmtTime, fmtDateTime, today, daysLate,
-  statusLabel, prioLabel, personName, state,
+  statusLabel, prioLabel, personName, state, levelText,
 } from './core.js';
 
 const LIB = {
@@ -26,7 +26,7 @@ const statusText = (a) => statusLabel(a.status) + (isLate(a) ? ` · ${t('lateBy'
 function columns() {
   return [
     { key: 'ref', h: t('ref'), w: 12, v: (a) => a.ref },
-    { key: 'project', h: t('project'), w: 10, v: (a) => a.project_code || '' },
+    { key: 'project', h: t('level'), w: 18, v: (a) => levelText(a) },
     { key: 'description', h: t('description'), w: 60, v: (a) => a.description },
     { key: 'equipment', h: t('equipment'), w: 18, v: (a) => a.equipment || '' },
     { key: 'owner', h: t('owner'), w: 20, v: (a) => a.owner_name || '' },
@@ -150,7 +150,7 @@ async function actionsPdf(rows, title, meta) {
     ...tableStyles, startY: y,
     head: [cols.map((c) => c.h)],
     body: rows.map((a) => cols.map((c) => (c.key === 'due' ? fmtDate(a.due_date) : c.v(a)))),
-    columnStyles: { 0: { cellWidth: 20, fontStyle: 'bold' }, 1: { cellWidth: 18 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 28 }, 4: { cellWidth: 30 }, 5: { cellWidth: 20 }, 6: { cellWidth: 18 }, 7: { cellWidth: 28 }, 8: { cellWidth: 34 } },
+    columnStyles: { 0: { cellWidth: 20, fontStyle: 'bold' }, 1: { cellWidth: 24 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 28 }, 4: { cellWidth: 30 }, 5: { cellWidth: 20 }, 6: { cellWidth: 18 }, 7: { cellWidth: 28 }, 8: { cellWidth: 34 } },
     didParseCell: (h) => {
       if (h.section !== 'body') return;
       const a = rows[h.row.index], key = cols[h.column.index].key;
@@ -195,7 +195,7 @@ async function actionsDocx(rows, title, meta) {
       new D.TableRow({ tableHeader: true, children: cols.map((c) => docxCell(D, c.h, { bold: true, fill: NAVY, color: 'FFFFFF', width: widths[c.key] })) }),
       ...rows.map((a, i) => new D.TableRow({ cantSplit: true, children: cols.map((c) => {
         const fill = c.key === 'status' ? (isLate(a) ? LATE : ST_FILL[a.status]) : c.key === 'priority' ? PR_FILL[a.priority] : null;
-        const v = c.key === 'due' ? fmtDate(a.due_date) : c.key === 'ref' ? `${a.ref}${a.project_code ? `\n${a.project_code}` : ''}` : c.v(a);
+        const v = c.key === 'due' ? fmtDate(a.due_date) : c.key === 'ref' ? `${a.ref}\n${levelText(a)}` : c.v(a);
         return docxCell(D, v, { bold: c.key === 'ref' || !!fill, fill: fill ? fill[0] : i % 2 ? STRIPE : undefined, color: fill ? fill[1] : undefined, width: widths[c.key] });
       }) })),
     ],
@@ -264,6 +264,7 @@ async function minutesDocx(M, name) {
   const actRows = (M.actions.length ? M.actions : [['—', '', '']]).map((r) => new D.TableRow({ cantSplit: true, children: r.map((v, i) => cell(v, xw[i], { center: i > 0, borders: thin, size: 16 })) }));
   const nw = pct([17, 17, 12, 17, 12, 25]);
   const kw = pct([30, 15, 15, 15, 25]);
+  const sw = pct([17, 13, 15, 13, 42]);
   const children = [
     bar(tt('sec1')), P(M.objective || '—'),
     bar(tt('sec2')),
@@ -276,6 +277,10 @@ async function minutesDocx(M, name) {
     ...(M.kpis.length ? [P(tt('kpiItem'), { bold: true }), table(kw, [
       new D.TableRow({ tableHeader: true, children: [tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status'), tt('comment')].map((h, i) => cell(h, kw[i], { fill: MOM_GREY, borders: thin, size: 18 })) }),
       ...M.kpis.map((k) => new D.TableRow({ cantSplit: true, children: k.cells.map((v, i) => { const f = i === 3 ? KPI_FILL[k.st] : null; return cell(v, kw[i], { borders: thin, center: i > 0 && i < 4, bold: !!f, fill: f ? f[0] : undefined, color: f ? f[1] : undefined }); }) })),
+    ])] : []),
+    ...(M.sap.length ? [P(tt('sapTitle'), { bold: true }), table(sw, [
+      new D.TableRow({ tableHeader: true, children: [tt('bloc'), tt('day'), tt('sap_performance'), tt('sap_quality'), tt('sapOffTarget')].map((h, i) => cell(h, sw[i], { fill: MOM_GREY, borders: thin, size: 18 })) }),
+      ...M.sap.map((x) => new D.TableRow({ cantSplit: true, children: x.cells.map((v, i) => { const f = i === 2 || i === 3 ? KPI_FILL[x.st[i - 2]] : null; return cell(v, sw[i], { borders: thin, center: i > 0 && i < 4, bold: !!f, fill: f ? f[0] : undefined, size: i === 4 ? 15 : 17 }); }) })),
     ])] : []),
     bar(tt('sec4')),
     table(xw, [new D.TableRow({ tableHeader: true, children: [tt('colAction'), tt('colOwner'), tt('colDue')].map((h, i) => cell(h, xw[i], { fill: MOM_GREY, borders: thin, size: 19, center: i > 0 })) }), ...actRows]),

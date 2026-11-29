@@ -4,8 +4,9 @@ import { t, locale } from './i18n.js';
 import { kpiStatus } from './mom.js';
 import {
   sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead, live,
-  canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate,
+  canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName,
 } from './core.js';
+import { renderSapTab } from './sap.js';
 
 export const MAX_KPIS = 20;
 const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.js';
@@ -27,9 +28,26 @@ export async function loadKpis(projectId, { all = false } = {}) {
   if (!all) x = x.eq('active', true);
   return q(x);
 }
-export async function loadValues(kpiIds, from, to) {
+export async function loadValues(kpiIds, from, to, blocId = null) {
   if (!kpiIds.length) return [];
-  return q(sb.from('kpi_values').select('*').in('kpi_id', kpiIds).gte('day', from).lte('day', to).order('day'));
+  let x = sb.from('kpi_values').select('*').in('kpi_id', kpiIds).gte('day', from).lte('day', to);
+  if (blocId) x = x.eq('bloc_id', blocId);
+  return q(x.order('day'));
+}
+// Minutes / e-mails: one row per KPI, or per KPI and bloc when a meeting covers several blocs.
+export function expandKpisForBlocs(kpis, values, blocs) {
+  if (blocs.length <= 1) {
+    const b = blocs[0]?.id;
+    return { kpis, kpiValues: values.filter((v) => !b || v.bloc_id === b) };
+  }
+  const out = [], vals = [];
+  for (const k of kpis) for (const b of blocs) {
+    const id = `${k.id}:${b.id}`;
+    out.push({ ...k, id, name: `${k.name} · ${b.name}` });
+    const v = values.find((x) => x.kpi_id === k.id && x.bloc_id === b.id);
+    if (v) vals.push({ ...v, kpi_id: id });
+  }
+  return { kpis: out, kpiValues: vals };
 }
 
 // ───────── Settings: define up to 20 KPIs ─────────
@@ -103,7 +121,16 @@ export async function kpiSetupDialog(projectId, onSaved) {
 }
 
 // ───────── Entry grid: one card per KPI for a day (meeting mode and KPI page) ─────────
-// opts: { projectId, day, meetingId, editable, big, onSaved }
+// Several blocs: one titled grid per bloc.
+export async function kpiGrids(box, opts) {
+  const ids = opts.blocIds?.length ? opts.blocIds : blocsOf(opts.projectId).map((b) => b.id);
+  if (ids.length <= 1) return kpiGrid(box, { ...opts, blocId: ids[0] });
+  box.innerHTML = ids.map((b) => `<section class="bloc-kpis"><h3 class="bloc-h">${esc(blocName(b))}</h3><div data-bloc-grid="${b}"></div></section>`).join('');
+  let res;
+  for (const b of ids) res = await kpiGrid(box.querySelector(`[data-bloc-grid="${b}"]`), { ...opts, blocId: b });
+  return res;
+}
+// opts: { projectId, blocId, day, meetingId, editable, big, onSaved }
 export async function kpiGrid(box, opts) {
   const kpis = await loadKpis(opts.projectId);
   if (!kpis.length) {
@@ -112,13 +139,14 @@ export async function kpiGrid(box, opts) {
     return { kpis };
   }
   const prevDay = addDays(opts.day, -1);
-  const vals = await loadValues(kpis.map((k) => k.id), addDays(opts.day, -7), opts.day);
+  const blocId = opts.blocId || blocsOf(opts.projectId)[0]?.id;
+  const vals = await loadValues(kpis.map((k) => k.id), addDays(opts.day, -7), opts.day, blocId);
   const valOf = (k, day) => vals.find((v) => v.kpi_id === k.id && v.day === day);
   const lastBefore = (k) => [...vals].reverse().find((v) => v.kpi_id === k.id && v.day < opts.day && v.value !== null);
   const card = (k) => {
     const v = valOf(k, opts.day), prev = lastBefore(k), st = kpiStatus(k, v?.value);
     const trend = v?.value !== null && v?.value !== undefined && prev ? Math.sign(Number(v.value) - Number(prev.value)) : 0;
-    return `<article class="kpi-card kst-b-${st}${opts.big ? ' big' : ''}" data-kpi="${k.id}">
+    return `<article class="kpi-card kst-b-${st}${opts.big ? ' big' : ''}" data-kpi="${k.id}" data-bloc="${blocId}">
       <div class="kpi-card-top"><strong>${esc(k.name)}</strong>${kpiBadge(st)}</div>
       ${opts.editable ? `<label class="kpi-input"><span class="sr">${esc(k.name)}</span><input class="input num" type="number" step="any" inputmode="decimal" value="${v?.value ?? ''}" data-val aria-describedby="kt-${k.id}"><span class="kpi-unit">${esc(k.unit)}</span></label>`
         : `<div class="kpi-big num" data-count="${v?.value ?? ''}">${esc(fmtKpi(k, v?.value))}</div>`}
@@ -141,7 +169,7 @@ export async function kpiGrid(box, opts) {
     inp.addEventListener('input', paint);
     const save = async () => {
       const value = inp.value === '' ? null : Number(inp.value);
-      const { error } = await sb.from('kpi_values').upsert({ kpi_id: k.id, day: opts.day, value, comment: com.value.trim(), meeting_id: opts.meetingId || null }, { onConflict: 'kpi_id,day' });
+      const { error } = await sb.from('kpi_values').upsert({ kpi_id: k.id, bloc_id: blocId, day: opts.day, value, comment: com.value.trim(), meeting_id: opts.meetingId || null }, { onConflict: 'kpi_id,bloc_id,day' });
       if (error) { toast(t('error', { m: error.message }), true); return; }
       el.classList.add('saved-flash'); setTimeout(() => el.classList.remove('saved-flash'), 900);
       opts.onSaved?.();
@@ -184,17 +212,22 @@ const charts = new Set();
 export function destroyCharts() { charts.forEach((c) => c.destroy()); charts.clear(); }
 export function track(c) { charts.add(c); return c; }
 
-function kpiChart(C, canvas, k, days, vals) {
-  const data = days.map((d) => { const v = vals.find((x) => x.kpi_id === k.id && x.day === d); return v?.value === null || v?.value === undefined ? null : Number(v.value); });
+const BLOC_COLORS = [SERIES.blue, SERIES.orange, SERIES.aqua, '#7c5cd6'];
+function kpiChart(C, canvas, k, days, vals, blocs) {
   const stColor = { good: '#047857', warn: '#B45309', bad: SERIES.late, none: SERIES.blue };
+  const lines = blocs.map((b, i) => {
+    const data = days.map((d) => { const v = vals.find((x) => x.kpi_id === k.id && x.bloc_id === b.id && x.day === d); return v?.value === null || v?.value === undefined ? null : Number(v.value); });
+    const col = BLOC_COLORS[i % BLOC_COLORS.length];
+    return { label: blocs.length > 1 ? b.name : k.name, data, borderColor: col, backgroundColor: col, borderWidth: 2, tension: 0.25, spanGaps: true,
+      pointRadius: 4, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 2,
+      pointBackgroundColor: blocs.length > 1 ? col : data.map((v) => stColor[kpiStatus(k, v)]) };
+  });
   return track(new C(canvas, {
     type: 'line',
     data: {
       labels: days.map((d) => new Date(`${d}T12:00:00`).toLocaleDateString(locale(), { day: '2-digit', month: 'short' })),
       datasets: [
-        { label: k.name, data, borderColor: SERIES.blue, backgroundColor: SERIES.blue, borderWidth: 2, tension: 0.25, spanGaps: true,
-          pointRadius: 4, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 2,
-          pointBackgroundColor: data.map((v) => stColor[kpiStatus(k, v)]) },
+        ...lines,
         ...(k.target !== null ? [{ label: t('kpiTarget'), data: days.map(() => Number(k.target)), borderColor: SERIES.target, borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0 }] : []),
       ],
     },
@@ -202,41 +235,52 @@ function kpiChart(C, canvas, k, days, vals) {
       responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmtKpi(k, c.parsed.y)}${c.datasetIndex === 0 && c.parsed.y !== null ? ` · ${t(`kst_${kpiStatus(k, c.parsed.y)}`)}` : ''}` } },
+        legend: { display: blocs.length > 1, position: 'top', align: 'start', labels: { boxWidth: 12, boxHeight: 12, useBorderRadius: true, borderRadius: 3, filter: (it) => it.datasetIndex < blocs.length } },
+        tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmtKpi(k, c.parsed.y)}${c.datasetIndex < blocs.length && c.parsed.y !== null ? ` · ${t(`kst_${kpiStatus(k, c.parsed.y)}`)}` : ''}` } },
       },
       scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } }, y: { grace: '10%', ticks: { maxTicksLimit: 5 } } },
     },
   }));
 }
 
-// ───────── KPI page ─────────
+// ───────── KPI page: daily KPIs (per bloc) and SAP KPIs tabs ─────────
 export async function renderKpis(params) {
   destroyCharts();
   const projects = activeProjects();
   const pid = Number(params.get('project')) || state.projectFilter || projects[0]?.id;
+  const tab = params.get('tab') === 'sap' ? 'sap' : 'daily';
   const day = params.get('day') || today();
+  const blocs = pid ? blocsOf(pid) : [];
+  const blocId = blocs.some((b) => b.id === Number(params.get('bloc'))) ? Number(params.get('bloc')) : blocs[0]?.id;
   const manage = pid && canManage(pid);
-  render('kpis', `<div class="page-head"><div><h1>${esc(t('kpis'))}</h1><p class="muted">${esc(t('kpisIntro'))}</p></div>
-      <div class="row wrap">
-        ${manage ? `<button class="btn" type="button" id="kpiSetup">${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}
-        <button class="btn" type="button" id="kpiExport">${icon('download')}Excel</button>
+  const url = (o) => { const u = new URLSearchParams({ project: pid, tab, day, ...(blocId ? { bloc: blocId } : {}), ...o }); return `#/kpis?${u}`; };
+  const go = (o) => { history.replaceState(null, '', url(o)); renderKpis(new URLSearchParams(url(o).split('?')[1])); };
+  render('kpis', `<div class="page-head"><div><h1>${esc(t('kpis'))}</h1><p class="muted">${esc(t(tab === 'sap' ? 'sapIntro' : 'kpisIntro'))}</p></div>
+      <div class="row wrap" id="kpiActions">
+        ${tab === 'daily' && manage ? `<button class="btn" type="button" id="kpiSetup">${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}
+        ${tab === 'daily' ? `<button class="btn" type="button" id="kpiExport">${icon('download')}Excel</button>` : ''}
       </div></div>
-    ${projects.length ? `<div class="row wrap kpi-filters">
+    ${projects.length ? `<nav class="tabs">${[['daily', 'chart', t('kpiTabDaily')], ['sap', 'layers', t('kpiTabSap')]].map(([k, ic, l]) => `<a href="${url({ tab: k })}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(l)}</a>`).join('')}</nav>
+    <div class="row wrap kpi-filters">
       ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" id="kp">${projects.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+      ${blocs.length > 1 ? `<label class="field"><span class="lbl">${esc(t('bloc'))}</span><select class="input" id="kb">${blocs.map((b) => `<option value="${b.id}" ${b.id === blocId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span class="lbl">${esc(t('day'))}</span><input class="input" type="date" id="kd" value="${esc(day)}" max="${today()}"></label>
     </div>
-    <section id="kpiToday" style="margin-top:var(--s4)"><p class="muted">…</p></section>
+    <div id="kpiBody"><section id="kpiToday" style="margin-top:var(--s4)"><p class="muted">…</p></section>
     <h2 class="section-title">${esc(t('kpiTrends'))}</h2>
     <div class="row" style="justify-content:flex-end;margin-bottom:var(--s2)"><button class="btn ghost sm" type="button" id="asTable" aria-pressed="false">${icon('actions')}${esc(t('viewTable'))}</button></div>
-    <section id="kpiCharts" class="kpi-charts"></section>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`}`);
+    <section id="kpiCharts" class="kpi-charts"></section></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`}`);
   if (!pid) return;
+  document.getElementById('kp')?.addEventListener('change', (e) => go({ project: Number(e.target.value), bloc: '' }));
+  document.getElementById('kb')?.addEventListener('change', (e) => go({ bloc: e.target.value }));
+  document.getElementById('kd').addEventListener('change', (e) => e.target.value && go({ day: e.target.value }));
+  if (tab === 'sap') {
+    live(['sap_values', 'sap_kpis', 'blocs'], () => renderKpis(params));
+    return renderSapTab(document.getElementById('kpiBody'), { projectId: pid, blocId, day, actions: document.getElementById('kpiActions') });
+  }
   live(['kpi_values', 'project_kpis'], () => renderKpis(params));
-  const go = (p, d) => { history.replaceState(null, '', `#/kpis?project=${p}&day=${d}`); renderKpis(new URLSearchParams(`project=${p}&day=${d}`)); };
-  document.getElementById('kp')?.addEventListener('change', (e) => go(Number(e.target.value), day));
-  document.getElementById('kd').addEventListener('change', (e) => e.target.value && go(pid, e.target.value));
   document.getElementById('kpiSetup')?.addEventListener('click', () => kpiSetupDialog(pid, () => renderKpis(params)));
-  const { kpis } = await kpiGrid(document.getElementById('kpiToday'), { projectId: pid, day, editable: manage, onSaved: () => drawCharts() });
+  const { kpis } = await kpiGrid(document.getElementById('kpiToday'), { projectId: pid, blocId, day, editable: manage, onSaved: () => drawCharts() });
   if (!kpis.length) { document.getElementById('kpiCharts').innerHTML = ''; return; }
   const from = addDays(day, -29);
   const days = Array.from({ length: 30 }, (_, i) => addDays(from, i));
@@ -245,49 +289,59 @@ export async function renderKpis(params) {
   let tableMode = false;
   async function drawCharts() {
     vals = await loadValues(kpis.map((k) => k.id), from, day);
+    if (!box.isConnected) return;
     destroyCharts();
     if (tableMode) {
-      box.innerHTML = `<div class="table-wrap"><table class="table kpi-table"><thead><tr><th>${esc(t('day'))}</th>${kpis.map((k) => `<th>${esc(k.name)}${k.unit ? ` (${esc(k.unit)})` : ''}</th>`).join('')}</tr></thead><tbody>
-        ${[...days].reverse().map((d) => `<tr><td class="nowrap">${esc(fmtDate(d))}</td>${kpis.map((k) => { const v = vals.find((x) => x.kpi_id === k.id && x.day === d); const st = kpiStatus(k, v?.value); return `<td class="num kst-c-${st}">${v ? esc(fmtKpi(k, v.value)) : ''}</td>`; }).join('')}</tr>`).join('')}
+      const mine = vals.filter((v) => v.bloc_id === blocId);
+      box.innerHTML = `${blocs.length > 1 ? `<p class="small muted">${esc(blocName(blocId))}</p>` : ''}<div class="table-wrap"><table class="table kpi-table"><thead><tr><th>${esc(t('day'))}</th>${kpis.map((k) => `<th>${esc(k.name)}${k.unit ? ` (${esc(k.unit)})` : ''}</th>`).join('')}</tr></thead><tbody>
+        ${[...days].reverse().map((d) => `<tr><td class="nowrap">${esc(fmtDate(d))}</td>${kpis.map((k) => { const v = mine.find((x) => x.kpi_id === k.id && x.day === d); const st = kpiStatus(k, v?.value); return `<td class="num kst-c-${st}">${v ? esc(fmtKpi(k, v.value)) : ''}</td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div>`;
       return;
     }
     box.innerHTML = kpis.map((k) => `<figure class="card kpi-chart"><figcaption><strong>${esc(k.name)}</strong><span class="small muted">${k.target !== null ? `${esc(t('kpiTarget'))} ${esc(targetText(k))}` : (k.unit ? esc(k.unit) : '')}</span></figcaption><div class="chart-box"><canvas aria-label="${esc(t('kpiChartLabel', { k: k.name }))}" role="img"></canvas></div></figure>`).join('');
     const C = await chartLib();
-    box.querySelectorAll('.kpi-chart canvas').forEach((cv, i) => kpiChart(C, cv, kpis[i], days, vals));
+    box.querySelectorAll('.kpi-chart canvas').forEach((cv, i) => kpiChart(C, cv, kpis[i], days, vals, blocs));
   }
   await drawCharts();
   const tb = document.getElementById('asTable');
   tb.onclick = () => { tableMode = !tableMode; tb.setAttribute('aria-pressed', String(tableMode)); tb.innerHTML = `${icon(tableMode ? 'chart' : 'actions')}${esc(t(tableMode ? 'viewCharts' : 'viewTable'))}`; drawCharts(); };
   document.getElementById('kpiExport').onclick = (e) => busy(e.currentTarget, async () => {
     await loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
-    const wb = new window.ExcelJS.Workbook(); const ws = wb.addWorksheet('KPIs', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
-    ws.columns = [{ header: t('day'), key: 'day', width: 12 }, ...kpis.map((k) => ({ header: `${k.name}${k.unit ? ` (${k.unit})` : ''}`, key: k.id, width: Math.max(12, k.name.length + 4) }))];
-    ws.getRow(1).eachCell((c) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF253C8D' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
+    const wb = new window.ExcelJS.Workbook();
     const fills = { good: 'FFD1FAE5', warn: 'FFFEF3C7', bad: 'FFFFEDD5' };
-    days.forEach((d) => {
-      const row = ws.addRow({ day: new Date(`${d}T00:00:00Z`), ...Object.fromEntries(kpis.map((k) => { const v = vals.find((x) => x.kpi_id === k.id && x.day === d); return [k.id, v?.value === null || v?.value === undefined ? null : Number(v.value)]; })) });
-      row.getCell(1).numFmt = 'dd/mm/yyyy';
-      kpis.forEach((k, i) => { const c = row.getCell(i + 2); const st = kpiStatus(k, c.value); if (fills[st]) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fills[st] } }; });
-    });
-    const tr = ws.addRow({ day: t('kpiTarget'), ...Object.fromEntries(kpis.map((k) => [k.id, k.target === null ? null : Number(k.target)])) }); tr.font = { italic: true };
+    for (const b of blocs) {
+      const ws = wb.addWorksheet(b.name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'KPIs', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
+      ws.columns = [{ header: t('day'), key: 'day', width: 12 }, ...kpis.map((k) => ({ header: `${k.name}${k.unit ? ` (${k.unit})` : ''}`, key: k.id, width: Math.max(12, k.name.length + 4) }))];
+      ws.getRow(1).eachCell((c) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF253C8D' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
+      days.forEach((d) => {
+        const row = ws.addRow({ day: new Date(`${d}T00:00:00Z`), ...Object.fromEntries(kpis.map((k) => { const v = vals.find((x) => x.kpi_id === k.id && x.bloc_id === b.id && x.day === d); return [k.id, v?.value === null || v?.value === undefined ? null : Number(v.value)]; })) });
+        row.getCell(1).numFmt = 'dd/mm/yyyy';
+        kpis.forEach((k, i) => { const c = row.getCell(i + 2); const st = kpiStatus(k, c.value); if (fills[st]) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fills[st] } }; });
+      });
+      const tr = ws.addRow({ day: t('kpiTarget'), ...Object.fromEntries(kpis.map((k) => [k.id, k.target === null ? null : Number(k.target)])) }); tr.font = { italic: true };
+    }
     saveBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `KPIs_${slug(projectById(pid)?.code)}_${fileStamp()}.xlsx`);
   }, t('preparing'));
 }
 
-// ───────── Dashboard tiles: today's KPIs per project ─────────
+// ───────── Dashboard tiles: latest daily KPIs per project and bloc ─────────
 export async function dashboardKpis(box, projectIds) {
   if (!box) return;
   const all = projectIds.length ? await q(sb.from('project_kpis').select('*').in('project_id', projectIds).eq('active', true).order('position')) : [];
   if (!all.length) { box.innerHTML = ''; box.hidden = true; return; }
   box.hidden = false;
   const vals = await loadValues(all.map((k) => k.id), addDays(today(), -7), today());
-  const latest = (k) => [...vals].reverse().find((v) => v.kpi_id === k.id && v.value !== null);
-  const groups = projectIds.map((pid) => ({ p: projectById(pid), kpis: all.filter((k) => k.project_id === pid) })).filter((g) => g.kpis.length);
+  const latest = (k, b) => [...vals].reverse().find((v) => v.kpi_id === k.id && v.bloc_id === b && v.value !== null);
+  const groups = projectIds.flatMap((pid) => {
+    const kp = all.filter((k) => k.project_id === pid); if (!kp.length) return [];
+    const bl = blocsOf(pid);
+    return bl.map((b) => ({ p: projectById(pid), b, multi: bl.length > 1, kpis: kp }));
+  });
+  if (!box.isConnected) return;
   box.innerHTML = `<div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('kpisToday'))}</h2><a class="small" href="#/kpis">${esc(t('seeAll'))}</a></div>
-    ${groups.map((g) => `${groups.length > 1 ? `<h3 class="small-h" style="margin-top:var(--s3)">${esc(g.p?.code || '')} · ${esc(g.p?.name || '')}</h3>` : ''}
-      <div class="kpi-tiles">${g.kpis.map((k) => { const v = latest(k); const st = kpiStatus(k, v?.value); const old = v && v.day !== today();
-        return `<a class="kpi-tile kst-b-${st}" href="#/kpis?project=${k.project_id}"><span class="kt-name">${esc(k.name)}</span>
+    ${groups.map((g) => `${groups.length > 1 ? `<h3 class="small-h" style="margin-top:var(--s3)">${esc(g.p?.code || '')}${g.multi ? ` · ${esc(g.b.name)}` : ` · ${esc(g.p?.name || '')}`}</h3>` : ''}
+      <div class="kpi-tiles">${g.kpis.map((k) => { const v = latest(k, g.b.id); const st = kpiStatus(k, v?.value); const old = v && v.day !== today();
+        return `<a class="kpi-tile kst-b-${st}" href="#/kpis?project=${k.project_id}&bloc=${g.b.id}"><span class="kt-name">${esc(k.name)}</span>
           <span class="kt-val num" data-count="${v?.value ?? ''}">${esc(fmtKpi(k, v?.value))}</span>
           <span class="kt-foot">${kpiBadge(st)}${old ? `<span class="small muted">${esc(fmtDate(v.day))}</span>` : ''}${!v ? `<span class="small muted">${esc(t('kpiNoValue'))}</span>` : ''}</span></a>`; }).join('')}</div>`).join('')}`;
   countUp(box);

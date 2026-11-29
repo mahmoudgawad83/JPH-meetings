@@ -4,19 +4,20 @@ import {
   sb, state, icon, esc, today, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers,
   fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES, addDays, daysLate, errText,
+  levelHtml, globalProject, isGlobal, blocsOf, blocChecks, readBlocs, blocName,
 } from './core.js';
 import { exportActions } from './exports.js';
 import { live } from './core.js';
 
 const OPEN = ['open', 'in_progress', 'waiting'];
-const FILTER_KEYS = ['q', 'project', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view'];
+const FILTER_KEYS = ['q', 'project', 'level', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view'];
 
 // Compact row used on the dashboard and in meeting pages.
 export function actionRow(a, { showProject = true } = {}) {
   return `<button type="button" class="list-card action-card" data-action="${a.id}">
     <span class="grow"><span class="row wrap" style="gap:6px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}</span>
       <span class="desc">${esc(a.description)}</span>
-      <span class="small muted">${showProject && a.project_code ? `${esc(a.project_code)} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
+      <span class="small muted">${levelHtml(a, { showProject }) ? `${levelHtml(a, { showProject })} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
     ${prioBadge(a.priority)}</button>`;
 }
 // Clicking an action card anywhere opens the dialog.
@@ -40,7 +41,16 @@ function writeFilters(f) {
 }
 function buildQuery(f) {
   let x = sb.from('actions_view').select('*');
-  if (f.project) x = x.eq('project_id', Number(f.project));
+  // A project shows its own actions plus the JPH-level ones (which concern every project).
+  const G = globalProject()?.id;
+  if (f.project) x = x.in('project_id', [Number(f.project), G].filter(Boolean));
+  if (f.level) {
+    const lv = f.level.split(','), ids = lv.filter((v) => /^\d+$/.test(v));
+    const jph = lv.includes('jph');
+    if (ids.length && jph) x = x.or(`bloc_ids.ov.{${ids.join(',')}},is_global.eq.true`);
+    else if (ids.length) x = x.overlaps('bloc_ids', ids.map(Number));
+    else if (jph) x = x.eq('is_global', true);
+  }
   if (f.owner) x = f.owner === 'none' ? x.is('owner_id', null) : x.eq('owner_id', f.owner === 'me' ? state.profile.id : f.owner);
   if (f.status) x = x.in('status', f.status.split(','));
   if (f.priority) x = x.in('priority', f.priority.split(','));
@@ -59,6 +69,7 @@ function buildQuery(f) {
 export function describeFilters(f) {
   const parts = [];
   if (f.project) parts.push(`${t('project')}: ${projectById(Number(f.project))?.code || '?'}`);
+  if (f.level) parts.push(`${t('level')}: ${f.level.split(',').map((v) => (v === 'jph' ? t('jphLevel') : blocName(Number(v)))).join(', ')}`);
   if (f.owner) parts.push(`${t('owner')}: ${f.owner === 'me' ? personName(state.profile.id) : f.owner === 'none' ? t('unassigned') : personName(f.owner)}`);
   if (f.status) parts.push(`${t('status')}: ${f.status.split(',').map(statusLabel).join(', ')}`);
   if (f.priority) parts.push(`${t('priority')}: ${f.priority.split(',').map(prioLabel).join(', ')}`);
@@ -88,6 +99,7 @@ export async function renderActions(params) {
     <form class="filters card flat collapsed" id="filters" role="search">
       <label class="field f-search"><span class="lbl">${esc(t('search'))}</span><input class="input" type="search" name="q" value="${esc(f.q || '')}" placeholder="${esc(t('searchActions'))}"></label>
       ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span>${sel('project', [['', t('all')], ...projects.map((p) => [p.id, p.code])], f.project)}</label>` : ''}
+      ${levelChips(f, projects)}
       <label class="field"><span class="lbl">${esc(t('owner'))}</span>${sel('owner', [['', t('all')], ['me', t('me')], ['none', t('unassigned')], ...owners.map((p) => [p.id, p.full_name || p.username])], f.owner)}</label>
       <label class="field"><span class="lbl">${esc(t('priority'))}</span>${sel('priority', [['', t('all')], ...PRIORITIES.map((p) => [p, prioLabel(p)])], f.priority)}</label>
       <label class="field"><span class="lbl">${esc(t('dueFrom'))}</span><input class="input" type="date" name="due_from" value="${esc(f.due_from || '')}"></label>
@@ -131,6 +143,14 @@ export async function renderActions(params) {
     load();
   }));
   document.querySelectorAll('[name=view]').forEach((r) => (r.onchange = () => { f.view = r.value === 'list' ? undefined : r.value; if (!f.view) delete f.view; writeFilters(f); renderActions(new URLSearchParams(location.hash.split('?')[1] || '')); }));
+  form.querySelectorAll('[data-level]').forEach((b) => (b.onclick = () => {
+    const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
+    const set = new Set((f.level || '').split(',').filter(Boolean)); on ? set.add(b.dataset.level) : set.delete(b.dataset.level);
+    if (set.size) f.level = [...set].join(','); else delete f.level;
+    load();
+  }));
+  // Changing the project redraws the bloc chips (blocs of that project).
+  form.elements.project?.addEventListener('change', () => { delete f.level; writeFilters(f); renderActions(new URLSearchParams(location.hash.split('?')[1] || '')); });
   form.querySelector('[data-overdue]').onclick = (e) => {
     const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on));
     if (on) f.overdue = '1'; else delete f.overdue; load();
@@ -148,17 +168,28 @@ export async function renderActions(params) {
   await load();
 }
 
+// Level filter: JPH level + the blocs of the chosen project (or of every project when there are several).
+function levelChips(f, projects) {
+  const set = new Set((f.level || '').split(',').filter(Boolean));
+  const pids = f.project ? [Number(f.project)] : projects.map((p) => p.id);
+  const blocs = pids.flatMap((pid) => blocsOf(pid).map((b) => ({ ...b, label: pids.length > 1 ? `${projectById(pid)?.code} · ${b.name}` : b.name })));
+  if (blocs.length <= 1 && !globalProject()) return '';
+  return `<fieldset class="f-level"><legend>${esc(t('level'))}</legend><div class="chips">
+    ${globalProject() ? `<button type="button" class="chip" data-level="jph" aria-pressed="${set.has('jph')}">${esc(t('jphLevel'))}</button>` : ''}
+    ${blocs.map((b) => `<button type="button" class="chip" data-level="${b.id}" aria-pressed="${set.has(String(b.id))}">${esc(b.label)}</button>`).join('')}</div></fieldset>`;
+}
+
 function table(rows, showProject) {
   const tr = (a) => `<tr data-action="${a.id}" tabindex="0">
     <td class="num nowrap"><strong>${esc(a.ref)}</strong></td>
     <td><span class="desc">${esc(a.description)}</span>${a.equipment ? `<span class="small muted" style="display:block;margin-top:2px">${esc(a.equipment)}</span>` : ''}</td>
-    ${showProject ? `<td class="nowrap">${esc(a.project_code)}</td>` : ''}
+    <td class="small">${levelHtml(a, { showProject }) || '—'}</td>
     <td>${esc(a.owner_name || '—')}</td>
     <td class="num nowrap">${esc(fmtDate(a.due_date))}</td>
     <td>${prioBadge(a.priority)}</td>
     <td>${statusBadge(a)}</td></tr>`;
   return `<div class="table-wrap desk-only"><table class="table actions-table"><thead><tr>
-      <th>${esc(t('ref'))}</th><th>${esc(t('description'))}</th>${showProject ? `<th>${esc(t('project'))}</th>` : ''}<th>${esc(t('owner'))}</th><th>${esc(t('due'))}</th><th>${esc(t('priority'))}</th><th>${esc(t('status'))}</th>
+      <th>${esc(t('ref'))}</th><th>${esc(t('description'))}</th><th>${esc(t('level'))}</th><th>${esc(t('owner'))}</th><th>${esc(t('due'))}</th><th>${esc(t('priority'))}</th><th>${esc(t('status'))}</th>
     </tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>
     <div class="stack-sm phone-only">${rows.map((a) => actionRow(a, { showProject })).join('')}</div>`;
 }
@@ -167,14 +198,19 @@ function table(rows, showProject) {
 // opts: { action?, projectId?, meetingId?, agendaItemId?, onSaved? }
 export async function actionDialog(opts = {}) {
   const a = opts.action || null;
-  const projects = a ? [projectById(a.project_id)].filter(Boolean) : managedProjects();
+  // New actions: managed projects, plus the JPH level for whoever manages it (administrators).
+  const G = globalProject();
+  const projects = a ? [projectById(a.project_id)].filter(Boolean) : [...managedProjects(), ...(G && canManage(G.id) ? [G] : [])];
   if (!a && !projects.length) return toast(t('NOT_ALLOWED'), true);
   let projectId = a?.project_id || opts.projectId || (projects.length === 1 ? projects[0].id : projects[0]?.id);
   if (!a && !projects.some((p) => p.id === projectId)) projectId = projects[0].id;
   const manage = canManage(projectId);
   const isOwner = a && a.owner_id === state.profile.id;
   const editable = !a || manage;
-  const members = await projectMembers(projectId);
+  // JPH-level actions can go to anyone; project actions to the project's members.
+  const ownersFor = async (pid) => (isGlobal(pid) ? Object.values(state.people).filter((p) => p.active !== false).map((p) => ({ ...p, id: p.id })).sort((x, y) => (x.full_name || '').localeCompare(y.full_name || '')) : projectMembers(pid));
+  const members = [...await ownersFor(projectId)];
+  const startBlocs = a ? a.bloc_ids || [] : (opts.blocIds?.length ? opts.blocIds.filter((id) => blocsOf(projectId).some((b) => b.id === id)) : []);
   const history = a ? await q(sb.from('action_updates_view').select('*').eq('action_id', a.id).order('created_at', { ascending: false })) : [];
 
   const ownerOpts = (pid, cur) => [['', t('unassigned')], ...members.map((m) => [m.id, m.full_name || m.username])]
@@ -183,7 +219,8 @@ export async function actionDialog(opts = {}) {
   const pre = opts.prefill || {}; // e.g. a follow-on action from a reviewed one
 
   const details = editable ? `
-    ${!a && projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+    ${!a && projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${p.is_global ? esc(t('jphLevelOption')) : `${esc(p.code)} · ${esc(p.name)}`}</option>`).join('')}</select></label>` : ''}
+    <div id="blocBox">${isGlobal(projectId) ? `<p class="small muted">${levelHtml({ project_id: projectId })} ${esc(t('jphLevelHint'))}</p>` : blocChecks(projectId, startBlocs)}</div>
     <label class="field"><span class="lbl">${esc(t('description'))}</span><textarea class="input" name="description" rows="3">${esc(a?.description || pre.description || '')}</textarea></label>
     <div class="form-grid three">
       <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id || pre.owner_id)}</select></label>
@@ -194,7 +231,7 @@ export async function actionDialog(opts = {}) {
     <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>` : `
     <div class="readonly stack-sm">
       <p class="desc-lg">${esc(a.description)}</p>
-      <dl class="facts"><div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
+      <dl class="facts"><div><dt>${esc(t('level'))}</dt><dd>${levelHtml(a)}</dd></div><div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
         <div><dt>${esc(t('priority'))}</dt><dd>${prioBadge(a.priority)}</dd></div>${a.equipment ? `<div><dt>${esc(t('equipment'))}</dt><dd>${esc(a.equipment)}</dd></div>` : ''}
 </dl>
     </div>`;
@@ -226,8 +263,9 @@ export async function actionDialog(opts = {}) {
     if (!a && el.description) setTimeout(() => { el.description.focus(); el.description.setSelectionRange(el.description.value.length, el.description.value.length); }, 30);
     if (el.project_id) el.project_id.onchange = async () => {
       projectId = Number(el.project_id.value);
-      const ms = await projectMembers(projectId); members.splice(0, members.length, ...ms);
+      const ms = await ownersFor(projectId); members.splice(0, members.length, ...ms);
       el.owner_id.innerHTML = ownerOpts(projectId, '');
+      d.querySelector('#blocBox').innerHTML = isGlobal(projectId) ? `<p class="small muted">${levelHtml({ project_id: projectId })} ${esc(t('jphLevelHint'))}</p>` : blocChecks(projectId, opts.blocIds || []);
     };
     d.querySelector('[data-act=delete]')?.addEventListener('click', async () => {
       if (!(await confirmDialog(t('confirmDeleteAction', { r: a.ref }), t('delete'), true))) return;
@@ -240,12 +278,14 @@ export async function actionDialog(opts = {}) {
       if (editable && !validate(f, {
         description: (v) => (v ? '' : t('required')),
       })) return;
+      const blocIds = readBlocs(f);
+      if (editable && !isGlobal(projectId) && !blocIds.length) { toast(t('BLOC_REQUIRED'), true); f.querySelector('[name=bloc]')?.focus(); return; }
       busy(f.querySelector('[type=submit]'), async () => {
         let saved = a;
         if (editable) {
           const row = {
             description: el.description.value.trim(), owner_id: el.owner_id.value || null, owner_text: el.owner_text.value.trim(), priority: el.priority.value,
-            equipment: el.equipment.value.trim(),
+            equipment: el.equipment.value.trim(), bloc_ids: isGlobal(projectId) ? [] : blocIds,
           };
           if (!a) {
             Object.assign(row, { project_id: projectId, due_date: el.due_date.value || null, meeting_id: opts.meetingId || null, agenda_item_id: opts.agendaItemId || null });
@@ -315,7 +355,7 @@ function boardCard(a, showProject) {
     ${a.equipment ? `<p class="kb-eq small muted">${esc(a.equipment)}</p>` : ''}
     <div class="kb-foot small"><span class="kb-owner">${esc(a.owner_name || t('unassigned'))}</span>
       <span class="kb-due${late ? ' late' : ''}">${late ? `${icon('late')}${esc(t('lateBy', { n: daysLate(a.due_date) }))}` : a.due_date ? `${icon('soon')}${esc(fmtDate(a.due_date))}` : ''}</span></div>
-    ${showProject && a.project_code ? `<span class="kb-proj small muted">${esc(a.project_code)}</span>` : ''}
+    <span class="kb-proj small muted">${levelHtml(a, { showProject })}</span>
   </article>`;
 }
 function board(rows, view, showProject) {

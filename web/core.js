@@ -9,7 +9,7 @@ export const $app = document.getElementById('app');
 
 export const state = {
   session: null, profile: null, settings: null,
-  projects: [], memberships: [], people: {},
+  projects: [], memberships: [], people: {}, blocs: [],
   projectFilter: null,
 };
 
@@ -146,7 +146,29 @@ export function validate(form, rules) {
 export const isAdmin = () => state.profile?.role === 'admin';
 export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role || null);
 export const canManage = (projectId) => ['admin', 'chair', 'planner'].includes(myRole(projectId));
-export const activeProjects = () => state.projects.filter((p) => p.active);
+export const activeProjects = () => state.projects.filter((p) => p.active && !p.is_global);
+// The JPH-level "project": actions for all projects and blocs (numbered JPH-0001…).
+export const globalProject = () => state.projects.find((p) => p.is_global) || null;
+export const isGlobal = (projectId) => Boolean(projectById(projectId)?.is_global);
+// Blocs of a project (active, in order); names for a list of ids.
+export const blocsOf = (projectId, all = false) => state.blocs.filter((b) => b.project_id === projectId && (all || b.active)).sort((a, b) => a.position - b.position || a.id - b.id);
+export const blocName = (id) => state.blocs.find((b) => b.id === id)?.name || '?';
+export const blocNames = (ids = []) => (ids || []).map(blocName).join(', ');
+// Where an action belongs: "JPH" badge, or "CODE · Bloc 7, Bloc 8".
+export function levelHtml(a, { showProject = true } = {}) {
+  if (a.is_global || isGlobal(a.project_id)) return `<span class="badge jph">${icon('layers')}${esc(t('jphLevel'))}</span>`;
+  const p = showProject ? projectById(a.project_id)?.code || a.project_code || '' : '';
+  const b = a.bloc_names || blocNames(a.bloc_ids);
+  return esc([p, blocsOf(a.project_id).length > 1 || !showProject ? b : ''].filter(Boolean).join(' · '));
+}
+export const levelText = (a) => (a.is_global || isGlobal(a.project_id) ? t('jphLevel') : [a.project_code || projectById(a.project_id)?.code || '', a.bloc_names || blocNames(a.bloc_ids)].filter(Boolean).join(' · '));
+// Bloc checkboxes (hidden when the project has a single bloc, which is then always used).
+export function blocChecks(projectId, selected = [], name = 'bloc') {
+  const list = blocsOf(projectId);
+  if (list.length <= 1) return list.map((b) => `<input type="hidden" name="${name}" value="${b.id}" data-only>`).join('');
+  return `<fieldset class="bloc-box"><legend>${esc(t('blocs'))}</legend><div class="chips">${list.map((b) => `<label class="chip check-chip"><input type="checkbox" name="${name}" value="${b.id}" ${selected.includes(b.id) ? 'checked' : ''}><span>${esc(b.name)}</span></label>`).join('')}</div></fieldset>`;
+}
+export const readBlocs = (root, name = 'bloc') => [...root.querySelectorAll(`[name=${name}]`)].filter((x) => x.type === 'hidden' || x.checked).map((x) => Number(x.value));
 export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
 export const projectById = (id) => state.projects.find((p) => p.id === id);
 export const personName = (id) => (id ? state.people[id]?.full_name || state.people[id]?.username || '—' : '—');

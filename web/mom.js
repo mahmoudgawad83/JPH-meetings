@@ -2,6 +2,7 @@
 // Shared by the browser (download) and the e-mail job (Node, jobs/run.mjs), so both produce the same PDF.
 // No browser APIs here: pass people, time zone, a jsPDF document (with autotable) and the logo as a data URL.
 import { t, getLang } from './i18n.js';
+// (sapName / sapFigStatus are defined below and used by minutesModel)
 
 export const MOM_NAVY = '1F4E79', MOM_GREY = 'E7E7E7', MOM_LINE = '8C8C8C';
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -26,6 +27,33 @@ export function kpiStatus(k, v) {
   if (k.direction === 'lower') { if (x <= tg) return 'good'; if (w !== null && x <= w) return 'warn'; return 'bad'; }
   if (x >= tg) return 'good'; if (w !== null && x >= w) return 'warn'; return 'bad';
 }
+// SAP PM KPIs: each group's global figure = KPIs on target ÷ KPIs that count, have a target and a value
+// (a KPI with no value that day, "NA", is left out, as in the weekly SAP report).
+export const SAP_GROUPS = ['performance', 'quality'];
+export const sapName = (k, lang = getLang()) => (lang === 'en' ? k.name_en || k.name_fr : k.name_fr || k.name_en) || k.code;
+export function sapScore(kpis, valueOf) {
+  const out = {};
+  for (const g of SAP_GROUPS) {
+    const list = kpis.filter((k) => k.active !== false && k.grp === g);
+    const judged = list.filter((k) => k.counts !== false && kpiStatus(k, valueOf(k)) !== 'none');
+    const good = judged.filter((k) => kpiStatus(k, valueOf(k)) === 'good');
+    out[g] = { pct: judged.length ? Math.round((good.length / judged.length) * 100) : null, good: good.length, n: judged.length,
+      off: list.filter((k) => ['bad', 'warn'].includes(kpiStatus(k, valueOf(k)))) };
+  }
+  return out;
+}
+// Colour of a global figure: on target, watch from 70 %, else off target (the report's 70 % / 90 % lines).
+export const sapFigStatus = (pct, target = 90) => (pct === null || pct === undefined ? 'none' : pct >= Number(target) ? 'good' : pct >= 70 ? 'warn' : 'bad');
+// Figures of one bloc for a day: the latest upload on or before that day (up to 7 days back).
+export function sapFigures(kpis, values, blocId, day) {
+  const mine = values.filter((v) => v.bloc_id === blocId && v.day <= day && v.day >= shiftDay(day, -7));
+  const used = mine.reduce((m, v) => (v.day > m ? v.day : m), '');
+  if (!used) return { day: null, score: sapScore(kpis, () => null), valueOf: () => null };
+  const valueOf = (k) => { const v = mine.find((x) => x.sap_kpi_id === k.id && x.day === used); return v ? v.value : null; };
+  return { day: used, score: sapScore(kpis, valueOf), valueOf };
+}
+const shiftDay = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
 export function kpiNum(k, v, lang = 'fr') {
   if (v === null || v === undefined || v === '') return '—';
   return `${Number(v).toLocaleString(lang === 'en' ? 'en-GB' : 'fr-FR', { minimumFractionDigits: k.decimals ?? 0, maximumFractionDigits: k.decimals ?? 0 })}${k.unit ? ` ${k.unit}` : ''}`;
@@ -70,7 +98,7 @@ export function minutesModel(data, { people = {}, tz } = {}) {
   return {
     lang, tt,
     title: m.title,
-    info: { project: [m.title, project?.name].filter(Boolean).join(' — '), date: ddmmyyyy(m.starts_at), time: clock(m.starts_at, lang), preparedBy, location: m.location || '' },
+    info: { project: [m.title, project?.name, data.blocLabel].filter(Boolean).join(' — '), date: ddmmyyyy(m.starts_at), time: clock(m.starts_at, lang), preparedBy, location: m.location || '' },
     objective: m.objective || '',
     attendees: [
       ...present.map((p) => [p.full_name || p.username || '', p.company || '', p.email || '', p.phone || '']),
@@ -83,7 +111,13 @@ export function minutesModel(data, { people = {}, tz } = {}) {
       const st = kpiStatus(k, v?.value);
       return { cells: [k.name, kpiNum(k, v?.value, lang), kpiTarget(k, lang), st === 'none' ? '' : tt(`kst_${st}`), v?.comment || ''], st };
     }),
-    actions: raised.map((a) => [`${a.ref} · ${a.description}`, a.owner_name || '—', a.due_date ? ddmmyyyy(a.due_date) : tt('tbd')]),
+    // SAP PM figures per bloc (latest upload on or before the meeting day)
+    sap: (data.sap || []).map((x) => ({
+      cells: [x.bloc.name, ddmmyyyy(x.day), x.perf.pct === null ? '—' : `${x.perf.pct} %`, x.qual.pct === null ? '—' : `${x.qual.pct} %`,
+        x.off.map((o) => `${o.code} ${o.k ? sapName(o.k, lang) : o.name}`).join(', ') || tt('sapAllOk')],
+      st: [sapFigStatus(x.perf.pct, x.targets?.performance), sapFigStatus(x.qual.pct, x.targets?.quality)],
+    })),
+    actions: raised.map((a) => [`${a.ref} · ${a.description}${a.bloc_names && (data.blocs || []).length > 1 ? ` (${a.bloc_names})` : ''}`, a.owner_name || '—', a.due_date ? ddmmyyyy(a.due_date) : tt('tbd')]),
     next: { date: ddmmyyyy(m.next_meeting_at), time: clock(m.next_meeting_at, lang), location: m.next_location || '', objective: m.next_objective || '' },
     draft: m.status !== 'closed',
   };
@@ -170,6 +204,12 @@ export function drawMinutesPdf(doc, M, logo) {
     grid([tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status'), tt('comment')], M.kpis.map((k) => k.cells),
       { 0: { cellWidth: 52 }, 1: { cellWidth: 26, halign: 'right' }, 2: { cellWidth: 26, halign: 'right' }, 3: { cellWidth: 28, halign: 'center' }, 4: { cellWidth: CW - 132 } },
       { didParseCell: (h) => { if (h.section === 'body' && h.column.index === 3) { const f = KPI_FILL[M.kpis[h.row.index].st]; if (f) { h.cell.styles.fillColor = hex(f[0]); h.cell.styles.textColor = hex(f[1]); h.cell.styles.fontStyle = 'bold'; } } } });
+  }
+  if (M.sap.length) {
+    room(20); para(tt('sapTitle'), { bold: true });
+    grid([tt('bloc'), tt('day'), tt('sap_performance'), tt('sap_quality'), tt('sapOffTarget')], M.sap.map((x) => x.cells),
+      { 0: { cellWidth: 30 }, 1: { cellWidth: 22, halign: 'center' }, 2: { cellWidth: 26, halign: 'center' }, 3: { cellWidth: 22, halign: 'center' }, 4: { cellWidth: CW - 100, fontSize: 7.5 } },
+      { didParseCell: (h) => { if (h.section === 'body' && (h.column.index === 2 || h.column.index === 3)) { const f = KPI_FILL[M.sap[h.row.index].st[h.column.index - 2]]; if (f) { h.cell.styles.fillColor = hex(f[0]); h.cell.styles.textColor = hex(f[1]); h.cell.styles.fontStyle = 'bold'; } } } });
   }
   y += 2;
 

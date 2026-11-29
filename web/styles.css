@@ -564,3 +564,50 @@ body.run-mode .live-dot { bottom: var(--s4); }
   .shell:not(.side-collapsed) .side-head .brand-sep { display: none; }
   .shell:not(.side-collapsed) .side-head .brand-name { font-size: 13.5px; }
 }
+
+/* ───────── Blocs, JPH level ───────── */
+.badge.jph { background: #E0F2FE; color: #075985; }
+.bloc-box { border: 0; padding: 0; margin: 0; }
+.bloc-box legend { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+.check-chip { cursor: pointer; }
+.check-chip input { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; }
+.check-chip:has(input:checked) { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-press); font-weight: 600; }
+.check-chip:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bloc-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--s3); align-items: end; }
+@media (max-width: 640px) { .bloc-row { grid-template-columns: 1fr; } }
+.f-level { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; }
+.f-level legend { font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 4px; }
+.bloc-kpis + .bloc-kpis { margin-top: var(--s5); }
+.bloc-h { font-size: 16px; color: var(--primary); margin-bottom: var(--s3); }
+
+/* ───────── SAP KPIs ───────── */
+.sap-figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); margin-top: var(--s3); }
+.sap-figs-top { max-width: 760px; }
+.sap-fig { background: var(--surface); border: 1px solid var(--border); border-inline-start: 5px solid var(--border-strong); border-radius: var(--r-md); padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sap-fig .sf-lbl { font-size: 13px; font-weight: 600; color: var(--text-2); }
+.sap-fig .sf-val { font-size: 28px; font-weight: 800; color: var(--text); line-height: 1.1; }
+.sap-fig.big .sf-val { font-size: 40px; }
+.sap-fig .sf-bar { position: relative; height: 8px; border-radius: 99px; background: var(--muted); }
+.sap-fig .sf-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--primary); }
+.sap-fig.kst-b-good .sf-bar i { background: #047857; } .sap-fig.kst-b-warn .sf-bar i { background: #D97706; } .sap-fig.kst-b-bad .sf-bar i { background: var(--accent); }
+.sap-fig .sf-bar b { position: absolute; top: -4px; width: 2px; height: 16px; background: var(--text); transform: translateX(-1px); }
+.sap-fig .sf-foot { color: var(--text-2); }
+.sap-dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s4); margin-bottom: var(--s5); }
+.sap-dash-card { display: block; color: inherit; text-decoration: none; transition: box-shadow var(--ease); min-width: 0; }
+.sap-dash-card:hover { box-shadow: var(--shadow); }
+.sap-panel { margin-bottom: var(--s5); }
+.sap-panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--s4); }
+.sap-bloc { min-width: 0; }
+.sap-off { margin: var(--s2) 0 0; padding-inline-start: 18px; }
+.sap-off li { margin-bottom: 2px; }
+.sap-none { margin-bottom: var(--s4); }
+.sap-grp-h { font-size: 15px; color: var(--primary); margin-top: var(--s3); }
+.sap-setup td { vertical-align: top; }
+.sap-setup .input { min-height: 38px; padding: 6px 8px; font-size: 14px; }
+.sap-prev { padding: var(--s3) var(--s4); }
+.sap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sap-chip { font-size: 12px; padding: 3px 8px; border-radius: 8px; background: var(--muted); white-space: nowrap; }
+.sap-chip.kst-c-good { background: #ECFDF5; color: #065F46; } .sap-chip.kst-c-warn { background: #FFFBEB; color: #92400E; } .sap-chip.kst-c-bad { background: #FFF7ED; color: #9A3412; }
+td.kst-c-good { background: #ECFDF5; } td.kst-c-warn { background: #FFFBEB; } td.kst-c-bad { background: #FFF7ED; }
+.err-box { padding: var(--s3); border-radius: var(--r-sm); background: #FEF2F2; color: var(--danger); }
+.run .sap-fig.big .sf-val { font-size: 44px; }

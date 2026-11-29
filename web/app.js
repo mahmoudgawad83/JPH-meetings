@@ -3,8 +3,9 @@ import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
   fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
-  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, statusBadge, prioBadge, typeBadge,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
+import { dashboardSap, sapSetupDialog } from './sap.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
@@ -14,14 +15,15 @@ const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
 async function loadContext() {
   const uid = state.session.user.id;
-  const [profileRes, settingsRes, projectsRes, memRes, peopleRes] = await Promise.all([
+  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes] = await Promise.all([
     sb.from('profiles').select('*').eq('id', uid).single(),
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
     sb.from('project_members').select('*').eq('user_id', uid),
     sb.from('profiles').select('id, username, full_name, role, active, email, language, company, phone'),
+    sb.from('blocs').select('*').order('position').order('id'),
   ]);
-  const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes].find((r) => r.error)?.error;
+  const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes].find((r) => r.error)?.error;
   if (firstErr) throw new Error(firstErr.message);
   if (!profileRes.data) throw new Error('No profile found for this login.');
   if (!profileRes.data.active) throw new Error('This account is disabled.');
@@ -30,6 +32,7 @@ async function loadContext() {
   state.projects = projectsRes.data || [];
   state.memberships = memRes.data || [];
   state.people = Object.fromEntries((peopleRes.data || []).map((p) => [p.id, p]));
+  state.blocs = blocsRes.data || [];
   if (state.profile.language && state.profile.language !== getLang()) setLang(state.profile.language);
 }
 
@@ -125,6 +128,7 @@ async function renderDashboard() {
     ['wait', 'pause', t('waitingTile'), `#/actions?status=waiting${pq}`],
   ];
   render('dashboard', head + `
+    <section id="dashSap" hidden></section>
     <section id="dashKpis" hidden></section>
     <section class="kpis" aria-label="${esc(t('keyFigures'))}">${tiles.map(([k, ic, lbl, href]) => `<a class="kpi${k === 'late' ? ' late' : ''}" href="${href}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></a>`).join('')}</section>
     <div class="dash-grid">
@@ -135,7 +139,9 @@ async function renderDashboard() {
   const ps = document.getElementById('projSel');
   if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
 
-  const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (sel) x = x.eq('project_id', sel); return x; };
+  // With a project chosen, its actions plus the JPH-level ones (they concern every project).
+  const scope = sel ? [sel, globalProject()?.id].filter(Boolean) : null;
+  const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (scope) x = x.in('project_id', scope); return x; };
   const openSt = ['open', 'in_progress', 'waiting'];
   const queries = {
     open: base().in('status', openSt),
@@ -151,7 +157,7 @@ async function renderDashboard() {
     if (error) console.warn(error);
   }));
   let mine = sb.from('actions_view').select('*').eq('owner_id', p.id).in('status', openSt).order('due_date', { ascending: true, nullsFirst: false }).limit(6);
-  if (sel) mine = mine.eq('project_id', sel);
+  if (scope) mine = mine.in('project_id', scope);
   let next = sb.from('meetings').select('*').neq('status', 'closed').gte('starts_at', new Date(Date.now() - 12 * 3600e3).toISOString()).order('starts_at').limit(5);
   if (sel) next = next.eq('project_id', sel);
   const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
@@ -162,8 +168,9 @@ async function renderDashboard() {
       <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')} · ${esc(fmtDateTime(m.starts_at))}${m.location ? ` · ${esc(m.location)}` : ''}</span></span>
       ${m.status === 'in_progress' ? `<span class="badge live">${esc(t('mtg_in_progress'))}</span>` : ''}</a>`).join('')
     : `<div class="card flat empty small">${icon('calendar')}<p>${esc(t('noUpcoming'))}</p></div>`;
-  live(['actions', 'meetings', 'kpi_values', 'project_kpis'], renderDashboard);
+  live(['actions', 'meetings', 'kpi_values', 'project_kpis', 'sap_values', 'sap_kpis'], renderDashboard);
   await kpis;
+  await dashboardSap(document.getElementById('dashSap'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
   await dashboardKpis(document.getElementById('dashKpis'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
   await dashboardCharts(document.getElementById('dashCharts'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
 }
@@ -224,8 +231,9 @@ async function renderAdmin(tab) {
 }
 
 async function refreshProjects() {
-  const { data, error } = await sb.from('projects').select('*').order('code'); if (error) throw error;
-  state.projects = data || [];
+  const [{ data, error }, { data: blocs, error: e2 }] = await Promise.all([sb.from('projects').select('*').order('code'), sb.from('blocs').select('*').order('position').order('id')]);
+  if (error || e2) throw error || e2;
+  state.projects = data || []; state.blocs = blocs || [];
 }
 
 async function adminProjects(pane) {
@@ -233,15 +241,18 @@ async function adminProjects(pane) {
   if (error) throw error;
   const count = (pid, role) => (members || []).filter((m) => m.project_id === pid && (!role || m.role === role)).length;
   pane.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:var(--s3)"><button class="btn primary" id="addProj">${icon('plus')}${esc(t('newProject'))}</button></div>
-    ${state.projects.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th>${esc(t('members'))}</th><th>${esc(t('active'))}</th><th><span class="sr">${esc(t('edit'))}</span></th></tr></thead><tbody>
-      ${state.projects.map((p) => `<tr><td class="num"><strong>${esc(p.code)}</strong></td><td>${esc(p.name)}</td>
+    ${state.projects.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th>${esc(t('blocs'))}</th><th>${esc(t('members'))}</th><th>${esc(t('active'))}</th><th><span class="sr">${esc(t('edit'))}</span></th></tr></thead><tbody>
+      ${state.projects.filter((p) => !p.is_global).map((p) => `<tr><td class="num"><strong>${esc(p.code)}</strong></td><td>${esc(p.name)}</td>
+        <td class="small">${blocsOf(p.id, true).map((b) => `<span class="badge${b.active ? '' : ' off'}">${esc(b.name)}</span>`).join(' ')}</td>
         <td class="small">${count(p.id)} <span class="muted">· ${esc(t('roleChair'))} ${count(p.id, 'chair')} · ${esc(t('rolePlanner'))} ${count(p.id, 'planner')}</span></td>
         <td>${p.active ? `<span class="badge">${icon('done')}${esc(t('active'))}</span>` : `<span class="badge off">${esc(t('inactive'))}</span>`}</td>
-        <td style="text-align:end" class="nowrap"><button class="btn sm" data-kpis="${p.id}">${icon('chart')}${esc(t('kpis'))}</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button></td></tr>`).join('')}
-    </tbody></table></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noResults'))}</p></div>`}`;
+        <td style="text-align:end" class="nowrap"><button class="btn sm" data-kpis="${p.id}">${icon('chart')}${esc(t('kpis'))}</button> <button class="btn sm" data-sap="${p.id}">${icon('chart')}SAP</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button></td></tr>`).join('')}
+    </tbody></table></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noResults'))}</p></div>`}
+    ${globalProject() ? `<div class="info" style="margin-top:var(--s4)">${icon('info')}<p class="small">${esc(t('jphLevelInfo', { c: globalProject().code }))}</p></div>` : ''}`;
   pane.querySelector('#addProj').onclick = () => projectDialog(null, pane);
   pane.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => projectDialog(state.projects.find((p) => p.id === Number(b.dataset.edit)), pane)));
   pane.querySelectorAll('[data-kpis]').forEach((b) => (b.onclick = () => kpiSetupDialog(Number(b.dataset.kpis), () => adminProjects(pane))));
+  pane.querySelectorAll('[data-sap]').forEach((b) => (b.onclick = () => sapSetupDialog(Number(b.dataset.sap), () => adminProjects(pane))));
 }
 
 function projectDialog(p, pane) {
@@ -251,16 +262,49 @@ function projectDialog(p, pane) {
       <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" name="name" value="${esc(p?.name || '')}"></label>
     </div>
     <label class="check" style="margin-top:var(--s4)"><input type="checkbox" name="active" ${!p || p.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>
+    <fieldset style="margin-top:var(--s5)"><legend>${esc(t('blocs'))}</legend>
+      <p class="small muted" style="margin-bottom:var(--s3)">${esc(t('blocsHelp'))}</p>
+      <div id="blocRows" class="stack-sm"></div>
+      <button class="btn sm" type="button" id="addBloc" style="margin-top:var(--s2)">${icon('plus')}${esc(t('addBloc'))}</button>
+    </fieldset>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" value="save">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');
+    // Blocs: name, row name in the SAP KPI file, active. A new project starts with one bloc named like the project.
+    const blocs = p ? blocsOf(p.id, true).map((b) => ({ ...b })) : [];
+    const box = d.querySelector('#blocRows');
+    const readB = () => box.querySelectorAll('[data-b]').forEach((r) => { const b = blocs[Number(r.dataset.b)]; b.name = r.querySelector('[data-f=name]').value; b.sap_entity = r.querySelector('[data-f=sap]').value; b.active = r.querySelector('[data-f=active]').checked; });
+    const drawB = () => {
+      box.innerHTML = blocs.length ? blocs.map((b, i) => `<div class="bloc-row" data-b="${i}">
+        <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" data-f="name" value="${esc(b.name)}" placeholder="${esc(t('blocNamePh'))}"></label>
+        <label class="field"><span class="lbl">${esc(t('sapEntity'))}</span><input class="input" data-f="sap" value="${esc(b.sap_entity || '')}" placeholder="JESA-JPH-BLOC9"></label>
+        <label class="check small"><input type="checkbox" data-f="active" ${b.active !== false ? 'checked' : ''}><span>${esc(t('active'))}</span></label></div>`).join('')
+        : `<p class="small muted">${esc(t('blocsNew'))}</p>`;
+    };
+    drawB();
+    d.querySelector('#addBloc').onclick = () => { readB(); blocs.push({ id: null, name: '', sap_entity: '', active: true }); drawB(); box.querySelector('.bloc-row:last-child input')?.focus(); };
     f.elements.code.addEventListener('input', () => { f.elements.code.value = f.elements.code.value.toUpperCase(); });
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!validate(f, { code: (v) => (/^[A-Z0-9][A-Z0-9-]{1,11}$/.test(v) ? '' : t('badCode')), name: (v) => (v ? '' : t('required')) })) return;
+      readB();
+      if (blocs.some((b) => !b.name.trim())) return toast(t('blocNameRequired'), true);
       busy(f.querySelector('[type=submit]'), async () => {
         const row = { name: f.elements.name.value.trim(), active: f.elements.active.checked };
-        const { error } = p ? await sb.from('projects').update(row).eq('id', p.id) : await sb.from('projects').insert({ ...row, code: f.elements.code.value.trim() });
-        if (error) throw error;
+        let pid = p?.id;
+        if (p) { const { error } = await sb.from('projects').update(row).eq('id', p.id); if (error) throw error; }
+        else {
+          const { data, error } = await sb.from('projects').insert({ ...row, code: f.elements.code.value.trim() }).select('id').single(); if (error) throw error;
+          pid = data.id;
+          // the database created a first bloc named like the project: use it for the first row typed here
+          const first = (await q(sb.from('blocs').select('*').eq('project_id', pid)))[0];
+          if (first && blocs.length) blocs[0].id = first.id;
+        }
+        for (const [i, b] of blocs.entries()) {
+          const rowB = { name: b.name.trim(), sap_entity: (b.sap_entity || '').trim(), active: b.active !== false, position: i };
+          const r = b.id ? await sb.from('blocs').update(rowB).eq('id', b.id) : await sb.from('blocs').insert({ ...rowB, project_id: pid });
+          if (r.error) throw r.error;
+        }
+        await refreshProjects();
         d.close(); toast(p ? t('saved') : t('projectCreated')); adminProjects(pane);
       });
     };

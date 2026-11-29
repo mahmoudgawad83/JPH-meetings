@@ -363,7 +363,9 @@ create trigger actions_log_change after update on public.actions
 for each row execute function public.actions_log_change();
 
 -- Open actions with computed overdue flag (used by dashboard and exports; respects row-level security).
-create or replace view public.actions_view with (security_invoker = true) as
+-- (Rebuilt further down as columns are added; dropped first so re-running the file always works.)
+drop view if exists public.actions_view;
+create view public.actions_view with (security_invoker = true) as
   select a.*,
     p.code as project_code, p.name as project_name,
     o.full_name as owner_name,
@@ -756,6 +758,296 @@ end $$;
 -- ───────────────────────── Build 7: Waiting / blocked status ─────────────────────────
 alter table public.actions drop constraint if exists actions_status_check;
 alter table public.actions add constraint actions_status_check check (status in ('open','in_progress','waiting','done','cancelled'));
+
+-- ───────────────────────── Build 8: blocs and JPH-level actions ─────────────────────────
+-- A project has one or more blocs (e.g. BLOC7&8 → Bloc 7, Bloc 8). Meetings pick blocs; every action belongs to
+-- one or more blocs of its project, or to the JPH-level project (shown in every project and meeting).
+alter table public.projects add column if not exists is_global boolean not null default false;
+
+create table if not exists public.blocs (
+  id serial primary key,
+  project_id int not null references public.projects(id) on delete cascade,
+  name text not null check (length(trim(name)) > 0),
+  position int not null default 0,
+  active boolean not null default true,
+  sap_entity text not null default '',          -- row name of this bloc in the daily SAP KPI file
+  created_at timestamptz not null default now()
+);
+create index if not exists blocs_project on public.blocs (project_id, position);
+
+-- The JPH-level "project": its actions are numbered JPH-0001… and shown everywhere.
+insert into public.projects (code, name, is_global)
+  select 'JPH', 'JPH', true where not exists (select 1 from public.projects where is_global)
+  on conflict (code) do nothing;
+
+-- Every other project gets one bloc to start with (renamed / split by the admin).
+insert into public.blocs (project_id, name)
+  select p.id, p.name from public.projects p
+  where not p.is_global and not exists (select 1 from public.blocs b where b.project_id = p.id);
+create or replace function public.projects_default_bloc() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not new.is_global then insert into blocs (project_id, name) values (new.id, new.name); end if;
+  return new;
+end $$;
+drop trigger if exists projects_default_bloc on public.projects;
+create trigger projects_default_bloc after insert on public.projects
+for each row execute function public.projects_default_bloc();
+
+-- Everyone signed in sees the JPH-level project (and its actions).
+create or replace function public.my_project_ids() returns setof int
+language sql stable security definer set search_path = public as $$
+  select project_id from project_members where user_id = auth.uid()
+  union
+  select id from projects where public.is_admin()
+  union
+  select id from projects where is_global and auth.uid() is not null;
+$$;
+
+alter table public.actions add column if not exists bloc_ids int[] not null default '{}';
+alter table public.meetings add column if not exists bloc_ids int[] not null default '{}';        -- empty = all blocs
+alter table public.meeting_series add column if not exists bloc_ids int[] not null default '{}';
+create index if not exists actions_blocs on public.actions using gin (bloc_ids);
+
+-- Existing actions go to the first bloc of their project.
+update public.actions a set bloc_ids = array[(select b.id from public.blocs b where b.project_id = a.project_id order by b.position, b.id limit 1)]
+  where cardinality(a.bloc_ids) = 0 and exists (select 1 from public.blocs b where b.project_id = a.project_id);
+
+-- Owners who do not manage the project may still only change status (blocs included in the check).
+create or replace function public.actions_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_code text; v_no int;
+begin
+  if tg_op = 'INSERT' then
+    update projects set next_action_no = next_action_no + 1 where id = new.project_id
+      returning code, next_action_no into v_code, v_no;
+    new.number := v_no;
+    new.ref := v_code || '-' || lpad(v_no::text, 4, '0');
+  else
+    new.id := old.id; new.project_id := old.project_id; new.number := old.number; new.ref := old.ref;
+    new.created_by := old.created_by; new.created_at := old.created_at;
+    if not public.can_manage(old.project_id) and auth.uid() is not null then
+      if old.owner_id is distinct from auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+      if (new.description, new.owner_id, new.owner_text, new.due_date, new.priority, new.type, new.equipment, new.bloc_ids)
+         is distinct from
+         (old.description, old.owner_id, old.owner_text, old.due_date, old.priority, old.type, old.equipment, old.bloc_ids) then
+        raise exception 'OWNER_STATUS_ONLY';
+      end if;
+    end if;
+  end if;
+  new.updated_at := now();
+  if new.status in ('done','cancelled') and (tg_op = 'INSERT' or old.status not in ('done','cancelled')) then
+    new.closed_at := now();
+  elsif new.status in ('open','in_progress','waiting') then
+    new.closed_at := null; new.closed_meeting_id := null;
+  end if;
+  return new;
+end $$;
+
+-- Blocs of an action: must belong to its project; at least one (filled in when the project has a single bloc).
+-- JPH-level actions have no bloc.
+create or replace function public.actions_check_blocs() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_global boolean; v_n int; v_one int;
+begin
+  if tg_op = 'UPDATE' and new.bloc_ids is not distinct from old.bloc_ids and cardinality(new.bloc_ids) > 0 then return new; end if;
+  select is_global into v_global from projects where id = new.project_id;
+  if v_global then new.bloc_ids := '{}'; return new; end if;
+  new.bloc_ids := coalesce(array(select distinct x from unnest(new.bloc_ids) x where x is not null order by x), '{}');
+  if exists (select 1 from unnest(new.bloc_ids) x where not exists (select 1 from blocs b where b.id = x and b.project_id = new.project_id)) then
+    raise exception 'BAD_BLOC';
+  end if;
+  if cardinality(new.bloc_ids) = 0 then
+    select count(*), min(id) into v_n, v_one from blocs where project_id = new.project_id and active;
+    if v_n = 1 then new.bloc_ids := array[v_one]; else raise exception 'BLOC_REQUIRED'; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists actions_check_blocs on public.actions;
+create trigger actions_check_blocs before insert or update on public.actions
+for each row execute function public.actions_check_blocs();
+
+-- actions_view: + JPH flag and bloc names.
+drop view if exists public.actions_view;
+create view public.actions_view with (security_invoker = true) as
+  select a.*,
+    p.code as project_code, p.name as project_name, p.is_global,
+    (select string_agg(b.name, ', ' order by b.position, b.id) from public.blocs b where b.id = any(a.bloc_ids)) as bloc_names,
+    coalesce(o.full_name, nullif(a.owner_text, '')) as owner_name,
+    m.title as meeting_title, m.starts_at as meeting_date,
+    (a.status in ('open','in_progress','waiting') and a.due_date is not null
+       and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
+  from public.actions a
+  join public.projects p on p.id = a.project_id
+  left join public.profiles o on o.id = a.owner_id
+  left join public.meetings m on m.id = a.meeting_id;
+grant select on public.actions_view to authenticated, service_role;
+
+alter table public.blocs enable row level security;
+drop policy if exists blocs_read on public.blocs;
+drop policy if exists blocs_admin on public.blocs;
+create policy blocs_read on public.blocs for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy blocs_admin on public.blocs for all to authenticated using (public.is_admin()) with check (public.is_admin());
+grant select, insert, update, delete on public.blocs to authenticated;
+grant all on public.blocs to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+
+-- ───────────────────────── Build 9: daily KPI values per bloc ─────────────────────────
+alter table public.kpi_values add column if not exists bloc_id int references public.blocs(id) on delete cascade;
+update public.kpi_values v set bloc_id = (select b.id from public.blocs b join public.project_kpis k on k.project_id = b.project_id
+  where k.id = v.kpi_id order by b.position, b.id limit 1) where bloc_id is null;
+delete from public.kpi_values where bloc_id is null;
+alter table public.kpi_values alter column bloc_id set not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.kpi_values'::regclass and contype = 'p' and cardinality(conkey) = 3) then
+    alter table public.kpi_values drop constraint if exists kpi_values_pkey;
+    alter table public.kpi_values add constraint kpi_values_pkey primary key (kpi_id, bloc_id, day);
+  end if;
+end $$;
+create or replace function public.kpi_values_stamp() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.bloc_id is null then  -- older screens / scripts: a project with a single bloc
+    select min(b.id) into new.bloc_id from blocs b join project_kpis k on k.project_id = b.project_id where k.id = new.kpi_id
+      having count(*) = 1;
+  end if;
+  if not exists (select 1 from blocs b join project_kpis k on k.project_id = b.project_id where k.id = new.kpi_id and b.id = new.bloc_id) then
+    raise exception 'BAD_BLOC';
+  end if;
+  new.entered_by := coalesce(auth.uid(), new.entered_by); new.entered_at := now();
+  return new;
+end $$;
+
+-- ───────────────────────── Build 10: SAP PM KPIs (daily Excel upload) ─────────────────────────
+-- Per project: the KPI list (Performance / Quality), targets, direction and yellow limit. Values per bloc and day.
+-- Global figure per group = KPIs on target ÷ KPIs that count and have a value and a target (computed in the app).
+alter table public.projects add column if not exists sap_target_perf numeric not null default 90;
+alter table public.projects add column if not exists sap_target_qual numeric not null default 90;
+
+create table if not exists public.sap_kpis (
+  id uuid primary key default gen_random_uuid(),
+  project_id int not null references public.projects(id) on delete cascade,
+  position int not null default 0,
+  grp text not null check (grp in ('performance','quality')),
+  code text not null check (code ~ '^[A-Z0-9]{1,8}$'),       -- column key in the upload file (P01, Q01, …)
+  name_en text not null default '',
+  name_fr text not null default '',
+  unit text not null default '%',
+  target numeric,
+  direction text not null default 'higher' check (direction in ('higher','lower')),
+  warn numeric,
+  decimals int not null default 0 check (decimals between 0 and 4),
+  counts boolean not null default true,                         -- counted in the global figure
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (project_id, code)
+);
+create table if not exists public.sap_values (
+  sap_kpi_id uuid not null references public.sap_kpis(id) on delete cascade,
+  bloc_id int not null references public.blocs(id) on delete cascade,
+  day date not null,
+  value numeric,
+  uploaded_by uuid default auth.uid() references public.profiles(id),
+  uploaded_at timestamptz not null default now(),
+  primary key (sap_kpi_id, bloc_id, day)
+);
+create index if not exists sap_values_day on public.sap_values (day);
+
+create or replace function public.sap_kpi_project(p_kpi uuid) returns int
+language sql stable security definer set search_path = public as $$ select project_id from sap_kpis where id = p_kpi $$;
+grant execute on function public.sap_kpi_project(uuid) to authenticated, service_role;
+
+create or replace function public.sap_values_stamp() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from blocs b join sap_kpis k on k.project_id = b.project_id where k.id = new.sap_kpi_id and b.id = new.bloc_id) then
+    raise exception 'BAD_BLOC';
+  end if;
+  new.uploaded_by := coalesce(auth.uid(), new.uploaded_by); new.uploaded_at := now();
+  return new;
+end $$;
+drop trigger if exists sap_values_stamp on public.sap_values;
+create trigger sap_values_stamp before insert or update on public.sap_values
+for each row execute function public.sap_values_stamp();
+
+-- The standard list from "Indicateurs de performance et de qualité SAP PM" (targets editable per project).
+create or replace function public.sap_kpis_seed(p_project int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from sap_kpis where project_id = p_project) or exists (select 1 from projects where id = p_project and is_global) then return; end if;
+  insert into sap_kpis (project_id, position, grp, code, name_fr, name_en, unit, target, direction, decimals) values
+    (p_project, 1, 'performance', 'P01', 'Taux de réalisation du correctif', 'Corrective completion rate', '%', 85, 'higher', 0),
+    (p_project, 2, 'performance', 'P02', 'Taux de génération des OT préventifs', 'Preventive work-order generation rate', '%', 100, 'higher', 0),
+    (p_project, 3, 'performance', 'P03', 'Réalisation préventif – Graissage & lubrification', 'Preventive completion – Greasing & lubrication', '%', 95, 'higher', 0),
+    (p_project, 4, 'performance', 'P04', 'Réalisation préventif – Inspection', 'Preventive completion – Inspection', '%', 95, 'higher', 0),
+    (p_project, 5, 'performance', 'P05', 'Réalisation préventif – Systématique', 'Preventive completion – Systematic', '%', 85, 'higher', 0),
+    (p_project, 6, 'performance', 'P06', 'Âge backlog préparation < 1 mois', 'Preparation backlog age < 1 month', '%', 80, 'higher', 0),
+    (p_project, 7, 'performance', 'P07', 'Âge backlog préparation 1 à 3 mois', 'Preparation backlog age 1–3 months', '%', 15, 'lower', 0),
+    (p_project, 8, 'performance', 'P08', 'Âge backlog préparation > 3 mois', 'Preparation backlog age > 3 months', '%', 5, 'lower', 0),
+    (p_project, 9, 'performance', 'P09', 'Âge backlog planification < 1 mois', 'Planning backlog age < 1 month', '%', 80, 'higher', 0),
+    (p_project, 10, 'performance', 'P10', 'Âge backlog planification 1 à 3 mois', 'Planning backlog age 1–3 months', '%', 15, 'lower', 0),
+    (p_project, 11, 'performance', 'P11', 'Âge backlog planification > 3 mois', 'Planning backlog age > 3 months', '%', 5, 'lower', 0),
+    (p_project, 12, 'performance', 'P12', 'Âge backlog exécution < 1 mois', 'Execution backlog age < 1 month', '%', 80, 'higher', 0),
+    (p_project, 13, 'performance', 'P13', 'Âge backlog exécution 1 à 3 mois', 'Execution backlog age 1–3 months', '%', 15, 'lower', 0),
+    (p_project, 14, 'performance', 'P14', 'Âge backlog exécution > 3 mois', 'Execution backlog age > 3 months', '%', 5, 'lower', 0),
+    (p_project, 15, 'quality', 'Q01', 'Taux d''approbation des avis', 'Notification approval rate', '%', 95, 'higher', 0),
+    (p_project, 16, 'quality', 'Q02', 'Taux d''estimation du travail (OT lancés)', 'Work estimation rate (released orders)', '%', 100, 'higher', 0),
+    (p_project, 17, 'quality', 'Q03', 'Caractérisation backlog préparation', 'Preparation backlog characterisation', '%', 100, 'higher', 0),
+    (p_project, 18, 'quality', 'Q04', 'Caractérisation backlog planification', 'Planning backlog characterisation', '%', 100, 'higher', 0),
+    (p_project, 19, 'quality', 'Q05', 'Taux de confirmation des OT clôturés', 'Confirmation rate of closed orders', '%', 100, 'higher', 0),
+    (p_project, 20, 'quality', 'Q06', 'OT correctifs avec travail estimé # travail réel', 'Corrective orders with estimated # actual work', '%', null, 'higher', 0),
+    (p_project, 21, 'quality', 'Q07', 'Nombre d''avis panne', 'Breakdown notifications', 'nb', null, 'higher', 0),
+    (p_project, 22, 'quality', 'Q08', 'OT travail fiabilité', 'Reliability work orders', 'nb', null, 'higher', 0);
+end $$;
+revoke execute on function public.sap_kpis_seed(int) from public, anon;
+grant execute on function public.sap_kpis_seed(int) to service_role;
+do $$ declare r record; begin
+  for r in select id from public.projects where not is_global loop perform public.sap_kpis_seed(r.id); end loop;
+end $$;
+create or replace function public.projects_default_bloc() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not new.is_global then
+    insert into blocs (project_id, name) values (new.id, new.name);
+    perform public.sap_kpis_seed(new.id);
+  end if;
+  return new;
+end $$;
+
+-- Global targets (90 % by default) can be changed by whoever manages the project.
+create or replace function public.set_sap_targets(p_project int, p_perf numeric, p_qual numeric) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.can_manage(p_project) then raise exception 'NOT_ALLOWED'; end if;
+  update projects set sap_target_perf = coalesce(p_perf, 90), sap_target_qual = coalesce(p_qual, 90) where id = p_project;
+end $$;
+revoke execute on function public.set_sap_targets(int,numeric,numeric) from public, anon;
+grant execute on function public.set_sap_targets(int,numeric,numeric) to authenticated;
+
+alter table public.sap_kpis enable row level security;
+alter table public.sap_values enable row level security;
+drop policy if exists sap_kpis_read on public.sap_kpis;
+drop policy if exists sap_kpis_write on public.sap_kpis;
+drop policy if exists sap_values_read on public.sap_values;
+drop policy if exists sap_values_write on public.sap_values;
+create policy sap_kpis_read on public.sap_kpis for select to authenticated using (project_id in (select public.my_project_ids()));
+create policy sap_kpis_write on public.sap_kpis for all to authenticated using (public.can_manage(project_id)) with check (public.can_manage(project_id));
+create policy sap_values_read on public.sap_values for select to authenticated using (public.sap_kpi_project(sap_kpi_id) in (select public.my_project_ids()));
+create policy sap_values_write on public.sap_values for all to authenticated using (public.can_manage(public.sap_kpi_project(sap_kpi_id))) with check (public.can_manage(public.sap_kpi_project(sap_kpi_id)));
+grant select, insert, update, delete on public.sap_kpis, public.sap_values to authenticated;
+grant all on public.sap_kpis, public.sap_values to service_role;
+
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['blocs','sap_kpis','sap_values'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
 
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;

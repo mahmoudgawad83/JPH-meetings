@@ -1,5 +1,6 @@
 // Meeting data for the minutes (same shape as loadMeeting + loadFollowup in web/meetings.js).
 import { zonedParts } from './time.mjs';
+import { sapFigures, sapName } from '../../web/mom.js';
 const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
 export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
@@ -14,15 +15,40 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
     sb.from('projects').select('*').eq('id', m.project_id).single().then(must),
     m.series_id ? sb.from('meeting_series').select('*').eq('id', m.series_id).maybeSingle().then(must) : Promise.resolve(null),
   ]);
-  const [open, closedHere] = await Promise.all([
-    sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress', 'waiting'])
-      .or(`meeting_id.is.null,meeting_id.neq.${m.id}`).order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
+  // Blocs of the meeting (empty = every bloc of the project); JPH-level actions are followed up everywhere.
+  const allBlocs = must(await sb.from('blocs').select('*').eq('project_id', m.project_id).order('position').order('id'));
+  const blocs = m.bloc_ids?.length ? allBlocs.filter((b) => m.bloc_ids.includes(b.id)) : allBlocs.filter((b) => b.active);
+  const global = must(await sb.from('projects').select('id').eq('is_global', true)).map((x) => x.id);
+  let own = sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  if (m.bloc_ids?.length) own = own.overlaps('bloc_ids', m.bloc_ids);
+  const [open, jph, closedHere] = await Promise.all([
+    own.order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
+    global.length ? sb.from('actions_view').select('*').in('project_id', global).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`).then(must) : [],
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);
-  const followup = [...open, ...closedHere.filter((a) => a.meeting_id !== m.id)];
-  // KPIs of the meeting day (in the site's time zone)
-  const kpis = agenda.some((x) => x.is_kpi) ? must(await sb.from('project_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position')) : [];
+  const followup = [...open, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)];
+  // KPIs of the meeting day (in the site's time zone), per bloc when the meeting covers several
   const day = zonedParts(new Date(m.starts_at), tz).ymd;
-  const kpiValues = kpis.length ? must(await sb.from('kpi_values').select('*').in('kpi_id', kpis.map((k) => k.id)).eq('day', day)) : [];
-  return { m, agenda, attendance, decisions, raised, reviews, guests, project, series, followup, kpis, kpiValues };
+  const hasKpi = agenda.some((x) => x.is_kpi);
+  const rawKpis = hasKpi ? must(await sb.from('project_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position')) : [];
+  const rawValues = rawKpis.length ? must(await sb.from('kpi_values').select('*').in('kpi_id', rawKpis.map((k) => k.id)).eq('day', day)) : [];
+  let kpis = rawKpis, kpiValues = rawValues.filter((v) => !blocs[0] || v.bloc_id === blocs[0].id);
+  if (blocs.length > 1) {
+    kpis = []; kpiValues = [];
+    for (const k of rawKpis) for (const b of blocs) {
+      kpis.push({ ...k, id: `${k.id}:${b.id}`, name: `${k.name} · ${b.name}` });
+      const v = rawValues.find((x) => x.kpi_id === k.id && x.bloc_id === b.id); if (v) kpiValues.push({ ...v, kpi_id: `${k.id}:${b.id}` });
+    }
+  }
+  // SAP PM figures per bloc
+  let sap = [];
+  if (hasKpi) {
+    const sk = must(await sb.from('sap_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position'));
+    const from = new Date(`${day}T12:00:00Z`); from.setUTCDate(from.getUTCDate() - 7);
+    const sv = sk.length && blocs.length ? must(await sb.from('sap_values').select('*').in('sap_kpi_id', sk.map((k) => k.id)).in('bloc_id', blocs.map((b) => b.id)).gte('day', from.toISOString().slice(0, 10)).lte('day', day)) : [];
+    sap = blocs.map((b) => { const f = sapFigures(sk, sv, b.id, day); return { bloc: b, day: f.day, perf: f.score.performance, qual: f.score.quality, targets: { performance: project.sap_target_perf ?? 90, quality: project.sap_target_qual ?? 90 },
+      off: [...f.score.performance.off, ...f.score.quality.off].map((k) => ({ k, code: k.code, name: sapName(k) })) }; }).filter((x) => x.day);
+  }
+  const blocLabel = m.bloc_ids?.length && allBlocs.length > 1 ? blocs.map((b) => b.name).join(', ') : '';
+  return { m, agenda, attendance, decisions, raised, reviews, guests, project, series, followup, kpis, kpiValues, sap, blocs, blocLabel };
 }
