@@ -95,6 +95,14 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  look: 'Look', lookDefault: 'Organisation default', lookDefaultHint: 'Follows Admin › Settings (now: {l}).', lookApplied: 'Look changed on this device.',
+  lookHintMe: 'Choose how the app looks on this device. Data and features are the same in every look.',
+  lookDefaultTitle: 'Default look', lookHintAdmin: 'The look everyone sees unless they choose another one in My account.',
+  look_classic: 'Classic', look_classic_hint: 'Light cards and JESA navy: the original look.',
+  look_executive: 'Executive', look_executive_hint: 'White page, fine lines, large figures.',
+  look_engineering: 'Engineering', look_engineering_hint: 'Compact, square corners, monospaced codes and numbers.',
+  look_corporate: 'JESA Corporate', look_corporate_hint: 'Verdana, blue-grey background, rounded cards: like JESA decks.',
+  look_soft: 'Soft', look_soft_hint: 'Rounded panels and soft shadows; friendly on phones.',
   // passwords, welcome e-mail
   forgotPassword: 'Forgot your password?', forgotTitle: 'Forgot your password', forgotSend: 'Send me a link', sending: 'Sending…',
   forgotHelp: 'Enter your username. If your account has an e-mail address, you will receive a link to choose a new password.',
@@ -258,6 +266,14 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  look: 'Apparence', lookDefault: "Par défaut de l'organisation", lookDefaultHint: 'Suit Admin › Paramètres (actuellement : {l}).', lookApplied: 'Apparence changée sur cet appareil.',
+  lookHintMe: "Choisissez l'apparence de l'application sur cet appareil. Les données et fonctions sont les mêmes partout.",
+  lookDefaultTitle: 'Apparence par défaut', lookHintAdmin: "L'apparence vue par tous, sauf si chacun en choisit une autre dans Mon compte.",
+  look_classic: 'Classique', look_classic_hint: "Cartes claires et bleu marine JESA : l'apparence d'origine.",
+  look_executive: 'Direction', look_executive_hint: 'Page blanche, traits fins, grands chiffres.',
+  look_engineering: 'Ingénierie', look_engineering_hint: 'Compacte, angles droits, codes et chiffres à chasse fixe.',
+  look_corporate: 'JESA Corporate', look_corporate_hint: 'Verdana, fond bleu-gris, cartes arrondies : comme les présentations JESA.',
+  look_soft: 'Douce', look_soft_hint: 'Panneaux arrondis et ombres légères ; agréable sur téléphone.',
   // mots de passe, e-mail de bienvenue
   forgotPassword: 'Mot de passe oublié ?', forgotTitle: 'Mot de passe oublié', forgotSend: 'Envoyez-moi un lien', sending: 'Envoi…',
   forgotHelp: "Saisissez votre nom d'utilisateur. Si votre compte a une adresse e-mail, vous recevrez un lien pour choisir un nouveau mot de passe.",

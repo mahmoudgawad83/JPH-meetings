@@ -207,6 +207,37 @@ export function applySize(v = displaySize()) {
 export function setSize(v) { try { localStorage.setItem('size', v); } catch { /* ignore */ } applySize(v); window.dispatchEvent(new Event('resize')); }
 export const sizeRow = () => `<div class="lang-row size-row" role="group" aria-label="${esc(t('displaySize'))}">${Object.keys(SIZES).map((k) => `<button class="btn ghost" type="button" data-size="${k}" aria-pressed="${k === displaySize()}" title="${esc(t(`size_${k}`))}"><span class="sz sz-${k}" aria-hidden="true">A</span><span class="sr">${esc(t(`size_${k}`))}</span></button>`).join('')}</div>`;
 applySize();
+// Look (visual template): organisation default in Admin › Settings, personal choice per device in My account.
+export const LOOKS = ['classic', 'executive', 'engineering', 'corporate', 'soft'];
+const LOOK_FONTS = {
+  executive: 'family=Inter+Tight:wght@600;700',
+  engineering: 'family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600',
+  soft: 'family=Manrope:wght@400;500;600;700;800',
+};
+export function myLook() { try { const v = localStorage.getItem('look'); return LOOKS.includes(v) ? v : ''; } catch { return ''; } }
+export const currentLook = () => myLook() || (LOOKS.includes(state.settings?.look) ? state.settings.look : 'classic');
+export function applyLook(v = currentLook()) {
+  document.documentElement.dataset.look = v;
+  if (LOOK_FONTS[v] && !document.getElementById(`font-${v}`)) {
+    const l = document.createElement('link'); l.id = `font-${v}`; l.rel = 'stylesheet';
+    l.href = `https://fonts.googleapis.com/css2?${LOOK_FONTS[v]}&display=swap`; document.head.appendChild(l);
+  }
+}
+export function setMyLook(v) { try { if (v) localStorage.setItem('look', v); else localStorage.removeItem('look'); } catch { /* ignore */ } applyLook(); window.dispatchEvent(new Event('resize')); }
+// Picker: name="look"; with `withDefault`, an "organisation default" option (value "").
+const LOOK_SWATCH = {
+  classic: ['#F8FAFC', '#253C8D', '#FFFFFF', '#00BBED'], executive: ['#FFFFFF', '#253C8D', '#FFFFFF', '#E8ECF3'],
+  engineering: ['#F3F5F8', '#9AA5B6', '#FFFFFF', '#0483BA'], corporate: ['#E2EEEF', '#253C8D', '#F8FCFD', '#0483BA'], soft: ['#F3F6FB', '#253C8D', '#FFFFFF', '#E6EEFB'],
+};
+export function lookPicker(current, withDefault = false) {
+  const opt = (v, title, desc, sw) => `<label class="look-opt"><input type="radio" name="look" value="${v}" ${current === v ? 'checked' : ''}>
+    <span class="look-swatch" aria-hidden="true" style="background:${sw[0]}"><i style="background:${sw[1]}"></i><i style="background:${sw[2]};border:1px solid #DDE3EC"></i><i style="background:${sw[3]}"></i></span>
+    <strong>${esc(title)}</strong><span class="small muted">${esc(desc)}</span></label>`;
+  return `<div class="look-grid" role="radiogroup" aria-label="${esc(t('look'))}">
+    ${withDefault ? opt('', t('lookDefault'), t('lookDefaultHint', { l: t(`look_${LOOKS.includes(state.settings?.look) ? state.settings.look : 'classic'}`) }), LOOK_SWATCH[LOOKS.includes(state.settings?.look) ? state.settings.look : 'classic']) : ''}
+    ${LOOKS.map((v) => opt(v, t(`look_${v}`), t(`look_${v}_hint`), LOOK_SWATCH[v])).join('')}</div>`;
+}
+applyLook(myLook() || 'classic');
 function userMenu(id) {
   const p = state.profile;
   return `<div class="menu" id="${id}" hidden>

@@ -29,12 +29,15 @@
   --side-w: 248px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-head: var(--font);
+  --font-num: var(--font);
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
-body { font: 400 16px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; min-height: 100dvh; }
-h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 600; }
+body { font: 400 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; min-height: 100dvh; }
+h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 600; font-family: var(--font-head); }
 h1 { font-size: 22px; } h2 { font-size: 18px; } h3 { font-size: 16px; }
 p { margin: 0; }
 a { color: var(--info); }
@@ -171,7 +174,7 @@ legend { font-weight: 600; font-size: 14px; margin-bottom: var(--s2); padding: 0
 .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s4); box-shadow: var(--shadow); display: grid; gap: var(--s1); }
 .kpi .kpi-top { display: flex; align-items: center; gap: var(--s2); color: var(--text-2); font-size: 14px; font-weight: 600; }
 .kpi .kpi-top .icon { width: 20px; height: 20px; color: var(--primary); }
-.kpi .kpi-val { font-size: 28px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.kpi .kpi-val { font-family: var(--font-num); font-size: 28px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .kpi.late .kpi-top .icon { color: var(--accent); }
 .kpi.late .kpi-val { color: var(--st-late-fg); }
 
@@ -615,3 +618,74 @@ td.kst-c-good { background: #ECFDF5; } td.kst-c-warn { background: #FFFBEB; } td
 /* Password pages */
 .forgot-link { justify-self: center; text-align: center; }
 .ok-msg { color: var(--success); font-weight: 600; }
+
+
+/* ───────── Looks (Admin › Settings default, My account per device). All light. ───────── */
+/* A · Executive: white, hairlines instead of shadows, large figures */
+html[data-look="executive"] {
+  --bg: #FFFFFF; --surface: #FFFFFF; --muted: #F6F8FB; --border: #E8ECF3; --border-strong: #D5DCE7;
+  --text: #0F172A; --shadow: none; --r-sm: 8px; --r-md: 12px; --r-lg: 16px;
+  --font-head: "Inter Tight", Inter, system-ui, sans-serif; --font-num: "Inter Tight", Inter, system-ui, sans-serif;
+}
+html[data-look="executive"] h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.4px; }
+html[data-look="executive"] .kpi .kpi-val { font-size: 38px; }
+html[data-look="executive"] .kpi .kpi-top { font-weight: 500; }
+html[data-look="executive"] .table th { background: transparent; text-transform: uppercase; letter-spacing: .6px; font-size: 12px; font-weight: 500; }
+html[data-look="executive"] .sidebar { background: #FFFFFF; }
+
+/* B · Engineering: technical, square corners, monospaced figures and codes */
+html[data-look="engineering"] {
+  --bg: #F3F5F8; --surface: #FFFFFF; --muted: #F7F8FA; --border: #D9DEE6; --border-strong: #C3CAD6;
+  --text: #111827; --text-2: #4B5565; --shadow: none; --r-sm: 3px; --r-md: 4px; --r-lg: 6px;
+  --font: "IBM Plex Sans", Arial, sans-serif; --font-num: "IBM Plex Mono", Consolas, monospace;
+}
+html[data-look="engineering"] .ref, html[data-look="engineering"] .num, html[data-look="engineering"] .table td.num { font-family: var(--font-num); }
+html[data-look="engineering"] .kpi .kpi-top { font-family: var(--font-num); text-transform: uppercase; letter-spacing: 1px; font-size: 12px; font-weight: 500; }
+html[data-look="engineering"] .kpi.late { box-shadow: inset 0 3px 0 var(--accent); }
+html[data-look="engineering"] .table { font-size: 14px; }
+html[data-look="engineering"] .table th { font-family: var(--font-num); text-transform: uppercase; letter-spacing: .5px; font-size: 11px; font-weight: 500; }
+html[data-look="engineering"] .badge, html[data-look="engineering"] .chip { border-radius: 3px; }
+html[data-look="engineering"] .side-link[aria-current="page"] { box-shadow: inset 3px 0 0 var(--primary); }
+
+/* C · JESA Corporate: the JESA presentation identity */
+html[data-look="corporate"] {
+  --bg: #EEF5F6; --surface: #F8FCFD; --muted: #E2EEEF; --border: #CECECE; --border-strong: #B5B5B5;
+  --text: #010202; --text-2: #3A3F45; --primary: #253C8D; --info: #0483BA; --tone: #00BBED;
+  --shadow: none; --r-sm: 14px; --r-md: 20px; --r-lg: 24px;
+  --font: Verdana, Arial, sans-serif;
+}
+html[data-look="corporate"] body { background: linear-gradient(180deg, #E2EEEF 0, #F8FCFD 480px) fixed; }
+html[data-look="corporate"] h1, html[data-look="corporate"] h2 { font-weight: 400; color: var(--primary); }
+html[data-look="corporate"] .btn { border-radius: 28px; }
+html[data-look="corporate"] .card, html[data-look="corporate"] .kpi { position: relative; }
+html[data-look="corporate"] .kpi::before { content: ""; position: absolute; inset-inline-start: -1px; top: 18px; width: 5px; height: 32px; border-radius: 0 4px 4px 0; background: #0483BA; }
+html[data-look="corporate"] .kpi .kpi-val { font-weight: 400; color: var(--primary); }
+html[data-look="corporate"] .table th { background: var(--primary); color: #FFFFFF; font-weight: 400; }
+
+/* D · Soft operations: rounded panels, soft shadows, no hard borders */
+html[data-look="soft"] {
+  --bg: #F3F6FB; --surface: #FFFFFF; --muted: #EEF2F9; --border: #E6EBF3; --border-strong: #D3DBE8;
+  --text: #1A2233; --text-2: #4A5468; --r-sm: 12px; --r-md: 18px; --r-lg: 24px;
+  --shadow: 0 1px 2px rgba(26,34,51,.05), 0 8px 24px rgba(37,60,141,.07);
+  --font: Manrope, "Segoe UI", Arial, sans-serif;
+}
+html[data-look="soft"] h1 { font-weight: 800; letter-spacing: -0.3px; }
+html[data-look="soft"] .card, html[data-look="soft"] .kpi, html[data-look="soft"] .list-card { border-color: transparent; }
+html[data-look="soft"] .kpi .kpi-val { font-weight: 800; }
+html[data-look="soft"] .btn { border-radius: 12px; }
+html[data-look="soft"] .kpi.late { background: #FFF4EC; }
+
+/* Look picker (My account, Admin › Settings) */
+.look-grid { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.look-opt { position: relative; display: flex; flex-direction: column; gap: 8px; padding: var(--s3); border: 2px solid var(--border); border-radius: var(--r-md); background: var(--surface); cursor: pointer; }
+.look-opt:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
+.look-opt:has(input:focus-visible) { outline: 3px solid var(--primary); outline-offset: 2px; }
+.look-opt input { position: absolute; opacity: 0; }
+.look-swatch { height: 64px; border-radius: 8px; border: 1px solid #DDE3EC; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; padding: 8px; }
+.look-swatch i { border-radius: 4px; }
+.look-opt strong { font-size: 15px; }
+.look-opt span.small { line-height: 1.35; }
+/* Wider faces: keep the app name whole next to the logo */
+html[data-look="engineering"] .shell:not(.side-collapsed) .side-head .brand-name,
+html[data-look="corporate"] .shell:not(.side-collapsed) .side-head .brand-name,
+html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font-size: 12px; letter-spacing: -0.1px; }

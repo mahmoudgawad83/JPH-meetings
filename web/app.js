@@ -9,7 +9,7 @@ import { dashboardSap, sapSetupDialog } from './sap.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
-import { live, stopLive, displaySize, setSize } from './core.js';
+import { LOOKS, live, stopLive, displaySize, setSize, applyLook, lookPicker, myLook, setMyLook } from './core.js';
 
 const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
@@ -34,6 +34,7 @@ async function loadContext() {
   state.people = Object.fromEntries((peopleRes.data || []).map((p) => [p.id, p]));
   state.blocs = blocsRes.data || [];
   if (state.profile.language && state.profile.language !== getLang()) setLang(state.profile.language);
+  applyLook(); // organisation default unless this device has its own choice
 }
 
 // ───────── Router ─────────
@@ -270,6 +271,8 @@ function renderMe() {
       </form>
       <section class="card stack"><h2>${esc(t('displaySize'))}</h2><p class="small muted">${esc(t('displaySizeHint'))}</p>
         <div class="seg" role="radiogroup" aria-label="${esc(t('displaySize'))}">${['compact', 'normal', 'large'].map((k) => `<label><input type="radio" name="size" value="${k}" ${displaySize() === k ? 'checked' : ''}><span>${esc(t(`size_${k}`))}</span></label>`).join('')}</div></section>
+      <section class="card stack" style="grid-column: 1 / -1"><h2>${esc(t('look'))}</h2><p class="small muted">${esc(t('lookHintMe'))}</p>
+        ${lookPicker(myLook(), true)}</section>
       <form class="card stack" id="pw" novalidate>
         <h2>${esc(t('password'))}</h2>
         <label class="field"><span class="lbl">${esc(t('newPassword'))}</span><input class="input" type="password" name="password" autocomplete="new-password"><span class="hint">${esc(t('passwordHint'))}</span></label>
@@ -277,6 +280,7 @@ function renderMe() {
       </form>
     </div>`);
   document.querySelectorAll('[name=size]').forEach((r) => (r.onchange = () => setSize(r.value)));
+  document.querySelectorAll('[name=look]').forEach((r) => (r.onchange = () => { setMyLook(r.value); toast(t('lookApplied')); }));
   const f = document.getElementById('prefs');
   f.onsubmit = (e) => {
     e.preventDefault();
@@ -556,6 +560,10 @@ async function adminSettings(pane) {
       <label class="field"><span class="lbl">${esc(t('weeklyLanguage'))}</span><select class="input" name="weekly_language">${LANGS.map((l) => `<option value="${l}" ${l === (s.weekly_language || 'fr') ? 'selected' : ''}>${LANG_NAMES[l]}</option>`).join('')}</select></label>
       <label class="field"><span class="lbl">${esc(t('weeklyRecipients'))}</span><textarea class="input" name="weekly_recipients" rows="2" style="min-height:72px">${esc((s.weekly_recipients || []).join(', '))}</textarea><span class="hint">${esc(t('commaSeparated'))}</span></label>
     </fieldset>
+    <fieldset class="stack-sm" style="border-top:1px solid var(--border);padding-top:var(--s4)">
+      <h2>${esc(t('lookDefaultTitle'))}</h2><p class="small muted">${esc(t('lookHintAdmin'))}</p>
+      ${lookPicker(LOOKS.includes(s.look) ? s.look : 'classic')}
+    </fieldset>
     <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`;
   const f = pane.querySelector('#setForm');
   const emails = () => f.elements.weekly_recipients.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -577,10 +585,11 @@ async function adminSettings(pane) {
         email_minutes: el.email_minutes.checked, email_reminders: el.email_reminders.checked, email_weekly: el.email_weekly.checked,
         reminder_time: el.reminder_time.value, reminder_days_ahead: Number(el.reminder_days_ahead.value),
         weekly_day: Number(el.weekly_day.value), weekly_time: el.weekly_time.value, weekly_recipients: emails(), weekly_language: el.weekly_language.value,
+        look: el.look.value || 'classic',
         updated_at: new Date().toISOString(),
       };
       const { error: err } = await sb.from('settings').update(row).eq('id', 1); if (err) throw err;
-      state.settings = { ...state.settings, ...row }; toast(t('saved'));
+      state.settings = { ...state.settings, ...row }; applyLook(); toast(t('saved'));
     });
   };
 }

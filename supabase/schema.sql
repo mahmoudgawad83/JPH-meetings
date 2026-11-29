@@ -1149,6 +1149,12 @@ drop policy if exists email_requests_insert on public.email_requests;
 create policy email_requests_insert on public.email_requests for insert to authenticated
   with check (kind = 'minutes' and meeting_id is not null and public.can_manage(public.meeting_project(meeting_id)) and status = 'queued');
 
+-- ───────────────────────── Build 12: look (visual template) ─────────────────────────
+-- Organisation default chosen in Admin › Settings; each person can pick another one on their device (My account).
+alter table public.settings add column if not exists look text not null default 'classic';
+alter table public.settings drop constraint if exists settings_look_chk;
+alter table public.settings add constraint settings_look_chk check (look in ('classic','executive','engineering','corporate','soft'));
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

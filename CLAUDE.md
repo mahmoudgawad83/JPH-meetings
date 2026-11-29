@@ -72,5 +72,9 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `email_requests` kind `welcome` / `temp_password` + `account_secrets` (service role only, deleted after sending).
   Forgot password: `request_password_reset(username)` (anon, max 3/h, silent for unknown users) → kind `reset`, link
   `#/reset?token=…` valid 1 h, once; `reset_password(token, password)`. Sent by `processAccounts` in `jobs/run.mjs`.
+- Looks (visual templates, all light): `classic` (default), `executive`, `engineering`, `corporate`, `soft`. CSS blocks
+  `html[data-look=…]` at the end of `styles.css` override tokens (`--font`, `--font-head`, `--font-num`, radii, colours).
+  Organisation default `settings.look` (Admin › Settings); personal choice per device in `localStorage 'look'` (My account).
+  `applyLook` / `lookPicker` in `core.js` (fonts for a look are loaded on demand from Google Fonts).
 - Real-time: `live(tables, refresh)` in `core.js` (Supabase Realtime postgres_changes; tables are in the
   `supabase_realtime` publication via schema.sql). Refresh waits while the user types or a dialog is open; keeps scroll.
