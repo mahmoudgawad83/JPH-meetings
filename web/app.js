@@ -40,6 +40,10 @@ async function loadContext() {
 let lastPath = '';
 async function route() {
   if (!configured) return renderNotConfigured();
+  // Password pages work without being signed in (link from the reset e-mail, "Forgot password?").
+  const [rawPath, rawQs = ''] = (location.hash || '#/').slice(1).split('?');
+  if (rawPath === '/reset') return renderReset(new URLSearchParams(rawQs).get('token') || '');
+  if (rawPath === '/forgot') return renderForgot();
   if (!state.session) return renderLogin();
   if (!state.profile) {
     try { await loadContext(); }
@@ -51,6 +55,8 @@ async function route() {
       return renderLogin();
     }
   }
+  // A temporary password (set by an administrator) must be replaced before using the app.
+  if (state.profile.must_change_password) return renderMustChange();
   const [path, qs = ''] = (location.hash || '#/').slice(1).split('?');
   const [, page, sub] = path.split('/');
   const params = new URLSearchParams(qs);
@@ -92,10 +98,12 @@ function renderLogin() {
       <input class="input" name="password" type="password" autocomplete="current-password" required></label>
     <p class="small" id="loginErr" role="alert" style="color:var(--danger)"></p>
     <button class="btn primary block" type="submit">${esc(t('signIn'))}</button>
+    <a class="small forgot-link" href="#/forgot">${esc(t('forgotPassword'))}</a>
     ${langRow()}
   </form></main>`;
   bindLang($app, renderLogin);
   const form = document.getElementById('loginForm'), err = document.getElementById('loginErr');
+  if (state.loginInfo) { err.insertAdjacentHTML('afterend', `<p class="small ok-msg" role="status">${esc(state.loginInfo)}</p>`); state.loginInfo = ''; }
   if (state.loginError) err.textContent = state.loginError;
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -109,6 +117,79 @@ function renderLogin() {
       await route();
     }, t('signingIn'));
   };
+}
+
+// ───────── Passwords: forgotten, reset link, temporary password ─────────
+const loginShell = (inner) => `<main id="main" class="login"><form class="card stack" id="pwForm" novalidate>
+    <div class="login-brand"><img src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><h1>${esc(t('appName'))}</h1></div>${inner}${langRow()}</form></main>`;
+function renderForgot() {
+  $app.innerHTML = loginShell(`<h2>${esc(t('forgotTitle'))}</h2><p class="small muted">${esc(t('forgotHelp'))}</p>
+    <label class="field"><span class="lbl">${esc(t('username'))}</span><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <div id="pwMsg" role="status"></div>
+    <button class="btn primary block" type="submit">${esc(t('forgotSend'))}</button>
+    <a class="small forgot-link" href="#/">${esc(t('backToLogin'))}</a>`);
+  bindLang($app, renderForgot);
+  const f = document.getElementById('pwForm');
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    if (!validate(f, { username: (v) => (v ? '' : t('required')) })) return;
+    busy(f.querySelector('[type=submit]'), async () => {
+      const { error } = await sb.rpc('request_password_reset', { p_username: f.elements.username.value.trim() });
+      if (error) throw error;
+      document.getElementById('pwMsg').innerHTML = `<div class="info">${icon('mail')}<p class="small">${esc(t('forgotSent'))}</p></div>`;
+      f.querySelector('[type=submit]').hidden = true;
+    }, t('sending'));
+  };
+}
+// New password form shared by the reset link and the first sign-in with a temporary password.
+function passwordFields() {
+  return `<label class="field"><span class="lbl">${esc(t('newPassword'))}</span><input class="input" type="password" name="password" autocomplete="new-password"><span class="hint">${esc(t('passwordHint'))}</span></label>
+    <label class="field"><span class="lbl">${esc(t('confirmPassword'))}</span><input class="input" type="password" name="password2" autocomplete="new-password"></label>`;
+}
+const checkPw = (f) => validate(f, { password: (v) => (v.length < 8 ? t('SHORT_PASSWORD') : ''), password2: (v) => (v !== f.elements.password.value ? t('passwordsDiffer') : '') });
+function renderReset(token) {
+  $app.innerHTML = loginShell(`<h2>${esc(t('resetTitle'))}</h2><p class="small muted">${esc(t('resetHelp'))}</p>${passwordFields()}
+    <p class="small" id="pwErr" role="alert" style="color:var(--danger)"></p>
+    <button class="btn primary block" type="submit">${esc(t('setPassword'))}</button>
+    <a class="small forgot-link" href="#/forgot">${esc(t('resetNewLink'))}</a>`);
+  bindLang($app, () => renderReset(token));
+  const f = document.getElementById('pwForm');
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    if (!checkPw(f)) return;
+    busy(f.querySelector('[type=submit]'), async () => {
+      const { data, error } = await sb.rpc('reset_password', { p_token: token, p_password: f.elements.password.value });
+      if (error) { document.getElementById('pwErr').textContent = errText(error); return; }
+      if (state.session) await sb.auth.signOut().catch(() => {});
+      state.session = null; state.profile = null;
+      state.loginInfo = t('resetDone', { u: data || '' });
+      history.replaceState(null, '', '#/'); renderLogin();
+      const u = document.querySelector('#loginForm [name=username]'); if (u && data) { u.value = data; document.querySelector('#loginForm [name=password]').focus(); }
+    });
+  };
+}
+function renderMustChange() {
+  $app.innerHTML = loginShell(`<h2>${esc(t('mustChangeTitle'))}</h2><p class="small muted">${esc(t('mustChangeHelp', { n: (state.profile.full_name || state.profile.username).split(' ')[0] }))}</p>${passwordFields()}
+    <button class="btn primary block" type="submit">${esc(t('setPassword'))}</button>
+    <button class="btn ghost block" type="button" data-act="logout">${icon('logout')}${esc(t('signOut'))}</button>`);
+  bindLang($app, renderMustChange);
+  $app.querySelector('[data-act=logout]').onclick = () => sb.auth.signOut();
+  const f = document.getElementById('pwForm');
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    if (!checkPw(f)) return;
+    busy(f.querySelector('[type=submit]'), async () => {
+      const { error } = await sb.rpc('admin_set_password', { p_user: state.profile.id, p_password: f.elements.password.value });
+      if (error) throw error;
+      state.profile.must_change_password = false; toast(t('passwordSet'));
+      history.replaceState(null, '', '#/'); route();
+    });
+  };
+}
+// Readable temporary password, e.g. "Jph-kawe-4827".
+function tempPassword() {
+  const L = 'abcdefghijkmnpqrstuvwxyz', r = crypto.getRandomValues(new Uint32Array(8));
+  return `Jph-${[...r.slice(0, 4)].map((x) => L[x % L.length]).join('')}-${[...r.slice(4)].map((x) => x % 10).join('')}`;
 }
 
 // ───────── Dashboard ─────────
@@ -354,16 +435,27 @@ function userDialog(u, roles, pane) {
       <label class="field"><span class="lbl">${esc(t('company'))}</span><input class="input" name="company" value="${esc(u?.company ?? 'JESA')}" placeholder="${esc(t('companyPh'))}"><span class="hint">${esc(t('companyHint'))}</span></label>
       <label class="field"><span class="lbl">${esc(t('phone'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" type="tel" name="phone" value="${esc(u?.phone || '')}" autocomplete="off"></label>
       <label class="field"><span class="lbl">${esc(t('globalRole'))}</span><select class="input" name="role" ${self ? 'disabled' : ''}><option value="user">${esc(t('roleUser'))}</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>${esc(t('roleAdmin'))}</option></select></label>
-      <label class="field"><span class="lbl">${esc(u ? t('newPassword') : t('password'))}${u ? ` <span class="opt">(${esc(t('optional'))})</span>` : ''}</span><input class="input" type="password" name="password" autocomplete="new-password"><span class="hint">${esc(t('passwordHint'))}</span></label>
+      <label class="field"><span class="lbl">${esc(u ? t('newPassword') : t('tempPasswordLbl'))}${u ? ` <span class="opt">(${esc(t('optional'))})</span>` : ''}</span>
+        <span class="row" style="gap:6px"><input class="input grow" type="text" name="password" autocomplete="off" spellcheck="false" value="${u ? '' : esc(tempPassword())}"><button class="btn sm" type="button" id="genPw">${esc(t('generate'))}</button></span>
+        <span class="hint">${esc(t('tempPasswordHint'))}</span></label>
     </div>
+    <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="send_login" ${u ? '' : 'checked'}><span>${esc(t(u ? 'sendTempByEmail' : 'sendWelcome'))}</span></label>
+    <p class="small muted" id="sendHint"></p>
     ${u ? `<label class="check" style="margin-top:var(--s4)"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} ${self ? 'disabled' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <fieldset style="margin-top:var(--s5)"><legend>${esc(t('projectMembership'))}</legend>
       <p class="small muted" style="margin-bottom:var(--s3)">${esc(t('roleHelp'))}</p>
-      <div class="member-grid">${state.projects.map((p) => `<div class="row"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.name)}</span></span>
+      <div class="member-grid">${state.projects.filter((p) => !p.is_global).map((p) => `<div class="row"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.name)}</span></span>
         <label class="sr" for="pr-${p.id}">${esc(t('role'))} ${esc(p.code)}</label><select class="input" id="pr-${p.id}" data-project="${p.id}">${opts(p.id)}</select></div>`).join('') || `<p class="muted small">${esc(t('noResults'))}</p>`}</div>
     </fieldset>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');
+    d.querySelector('#genPw').onclick = () => { f.elements.password.value = tempPassword(); if (u) f.elements.send_login.checked = true; syncSend(); };
+    const syncSend = () => {
+      const hasMail = EMAIL_RE.test(f.elements.email.value.trim()), hasPw = Boolean(f.elements.password.value);
+      f.elements.send_login.disabled = !hasMail || !hasPw;
+      d.querySelector('#sendHint').textContent = !hasMail ? t('sendNeedsEmail') : !hasPw ? '' : f.elements.send_login.checked ? t('sendWillMail') : t('sendGiveYourself');
+    };
+    f.elements.email.addEventListener('input', syncSend); f.elements.password.addEventListener('input', syncSend); f.elements.send_login.addEventListener('change', syncSend); syncSend();
     f.onsubmit = (e) => {
       e.preventDefault();
       const ok = validate(f, {
@@ -392,13 +484,22 @@ function userDialog(u, roles, pane) {
           uid = data;
         }
         { const r = await sb.rpc('admin_set_contact', { p_user: uid, p_company: el.company.value.trim(), p_phone: el.phone.value.trim() }); if (r.error) throw r.error; }
+        // A password set here is temporary: the user changes it at the next sign-in (except your own).
         // Project roles: only write what changed.
         const wanted = [...f.querySelectorAll('[data-project]')].map((s) => ({ project_id: Number(s.dataset.project), role: s.value }));
         const removed = wanted.filter((w) => !w.role && roleOf(w.project_id)).map((w) => w.project_id);
         const upserts = wanted.filter((w) => w.role && w.role !== roleOf(w.project_id)).map((w) => ({ ...w, user_id: uid }));
         if (removed.length) { const r = await sb.from('project_members').delete().eq('user_id', uid).in('project_id', removed); if (r.error) throw r.error; }
         if (upserts.length) { const r = await sb.from('project_members').upsert(upserts, { onConflict: 'project_id,user_id' }); if (r.error) throw r.error; }
-        d.close(); toast(u ? t('saved') : t('userCreated'));
+        let mailed = false;
+        if (el.password.value && uid !== state.profile.id) {
+          if (!u) { const r = await sb.rpc('admin_set_password', { p_user: uid, p_password: el.password.value }); if (r.error) throw r.error; } // marks it temporary
+          if (el.send_login.checked && !el.send_login.disabled) {
+            const r = await sb.rpc('admin_send_login', { p_user: uid, p_password: el.password.value, p_kind: u ? 'temp_password' : 'welcome' }); if (r.error) throw r.error;
+            mailed = true;
+          }
+        }
+        d.close(); toast(mailed ? t('loginMailed', { e: el.email.value.trim() }) : u ? t('saved') : t('userCreated'));
         clearMemberCache();
         if (uid === state.profile.id) await loadContext(); // own language and memberships
         adminUsers(pane);
@@ -419,7 +520,7 @@ async function adminEmails(pane) {
     <div class="info">${icon('info')}<p class="small">${esc(t('emailsInfo'))}</p></div>
     <h2>${esc(t('emailRequests'))}</h2>
     ${reqs.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('when'))}</th><th>${esc(t('meetings'))}</th><th>${esc(t('status'))}</th><th>${esc(t('recipient'))}</th></tr></thead><tbody>
-      ${reqs.map((r) => `<tr><td class="nowrap small">${esc(fmtDateTime(r.created_at))}</td><td><a href="#/meeting/${r.meeting_id}">${esc(mt(r.meeting_id)?.title || '—')}</a> <span class="small muted">${esc(mt(r.meeting_id) ? fmtDate(mt(r.meeting_id).starts_at) : '')}</span></td>
+      ${reqs.map((r) => `<tr><td class="nowrap small">${esc(fmtDateTime(r.created_at))}</td><td>${r.meeting_id ? `<a href="#/meeting/${r.meeting_id}">${esc(mt(r.meeting_id)?.title || '—')}</a> <span class="small muted">${esc(mt(r.meeting_id) ? fmtDate(mt(r.meeting_id).starts_at) : '')}</span>` : `${esc(t(`kind_${r.kind}`))} · ${esc(state.people[r.user_id]?.full_name || '—')}`}</td>
         <td><span class="badge rq-${r.status}">${esc(t(`rq_${r.status}`))}</span>${r.error ? `<div class="small" style="color:var(--danger)">${esc(r.error)}</div>` : ''}</td><td class="small">${r.recipients?.length || ''}</td></tr>`).join('')}
     </tbody></table></div>` : `<p class="muted">${esc(t('noEmails'))}</p>`}
     <h2>${esc(t('emailLog'))}</h2>

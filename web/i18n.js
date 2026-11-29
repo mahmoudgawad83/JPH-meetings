@@ -95,6 +95,28 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  // passwords, welcome e-mail
+  forgotPassword: 'Forgot your password?', forgotTitle: 'Forgot your password', forgotSend: 'Send me a link', sending: 'Sending…',
+  forgotHelp: 'Enter your username. If your account has an e-mail address, you will receive a link to choose a new password.',
+  forgotSent: 'If this username has an e-mail address, a link is on its way (it can take a few minutes; check your spam folder). It is valid for one hour. No e-mail address on your account? Ask your administrator.',
+  backToLogin: 'Back to sign in', confirmPassword: 'Confirm the new password', passwordsDiffer: 'The two passwords are different.',
+  resetTitle: 'Choose a new password', resetHelp: 'At least 8 characters. You will then sign in with it.', resetNewLink: 'Link expired? Ask for a new one',
+  resetDone: 'Password changed. Sign in with your new password.', BAD_TOKEN: 'This link is not valid any more (used or older than one hour). Ask for a new one.',
+  mustChangeTitle: 'Choose your own password', mustChangeHelp: 'Welcome {n}! You signed in with a temporary password. Choose your own password to continue.',
+  tempPasswordLbl: 'Temporary password', generate: 'Generate', tempPasswordHint: 'The user must change it at the first sign-in.',
+  sendWelcome: 'E-mail the login details to the user (welcome e-mail)', sendTempByEmail: 'E-mail this new temporary password to the user',
+  sendNeedsEmail: 'Add an e-mail address to send the login details by e-mail.', sendWillMail: 'The user receives the app link, the username and this temporary password by e-mail.',
+  sendGiveYourself: 'Give the username and temporary password to the user yourself.', loginMailed: 'Saved. Login details sent to {e} (in a few minutes).',
+  NO_EMAIL: 'This user has no e-mail address.', kind_welcome: 'Welcome e-mail', kind_temp_password: 'Temporary password', kind_reset: 'Password reset',
+  mailWelcomeSubject: 'Your JPH Meetings account', mailWelcomeTitle: 'Welcome to JPH Meetings',
+  mailWelcomeIntro: 'An account has been created for you in JPH Meetings, the app for our maintenance meetings and action follow-up. Your login details:',
+  mailTempSubject: 'Your new temporary password – JPH Meetings', mailTempTitle: 'New temporary password', mailTempIntro: 'Your administrator has set a new temporary password for you:',
+  mailTempPassword: 'Temporary password', mailMustChange: 'You will be asked to choose your own password at the first sign-in.',
+  mailYouAreAdmin: 'You are an administrator of the app.', mailYourProjects: 'Your projects', mailOpenApp: 'Open JPH Meetings',
+  mailInstallHint: 'Tip: install it on your phone — Android Chrome: menu › Install app; iPhone Safari: Share › Add to Home Screen.',
+  mailResetSubject: 'Reset your JPH Meetings password', mailResetTitle: 'Reset your password', mailResetButton: 'Choose a new password',
+  mailResetIntro: 'Someone (hopefully you) asked to reset the password of the account "{u}".', mailResetValid: 'This link works once and for one hour.',
+  mailResetIgnore: 'If you did not ask for it, ignore this e-mail: your password does not change.',
   // blocs, JPH level, SAP KPIs
   jphLevel: 'JPH level', jphLevelOption: 'JPH level (all projects and blocs)', jphLevelHint: 'Followed up in every project and every meeting.',
   jphLevelInfo: 'Actions at JPH level ({c}-0001…) concern every project and bloc: they appear in every list, board and meeting follow-up. Administrators create them.',
@@ -236,6 +258,28 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  // mots de passe, e-mail de bienvenue
+  forgotPassword: 'Mot de passe oublié ?', forgotTitle: 'Mot de passe oublié', forgotSend: 'Envoyez-moi un lien', sending: 'Envoi…',
+  forgotHelp: "Saisissez votre nom d'utilisateur. Si votre compte a une adresse e-mail, vous recevrez un lien pour choisir un nouveau mot de passe.",
+  forgotSent: "Si ce nom d'utilisateur a une adresse e-mail, un lien est en route (quelques minutes ; vérifiez les indésirables). Il est valable une heure. Pas d'adresse e-mail sur votre compte ? Demandez à votre administrateur.",
+  backToLogin: 'Retour à la connexion', confirmPassword: 'Confirmer le nouveau mot de passe', passwordsDiffer: 'Les deux mots de passe sont différents.',
+  resetTitle: 'Choisir un nouveau mot de passe', resetHelp: 'Au moins 8 caractères. Vous vous connecterez ensuite avec.', resetNewLink: 'Lien expiré ? Demandez-en un nouveau',
+  resetDone: 'Mot de passe changé. Connectez-vous avec le nouveau mot de passe.', BAD_TOKEN: "Ce lien n'est plus valable (déjà utilisé ou de plus d'une heure). Demandez-en un nouveau.",
+  mustChangeTitle: 'Choisissez votre mot de passe', mustChangeHelp: 'Bienvenue {n} ! Vous êtes connecté avec un mot de passe temporaire. Choisissez votre propre mot de passe pour continuer.',
+  tempPasswordLbl: 'Mot de passe temporaire', generate: 'Générer', tempPasswordHint: "L'utilisateur devra le changer à la première connexion.",
+  sendWelcome: "Envoyer les identifiants par e-mail à l'utilisateur (e-mail de bienvenue)", sendTempByEmail: "Envoyer ce nouveau mot de passe temporaire par e-mail à l'utilisateur",
+  sendNeedsEmail: 'Ajoutez une adresse e-mail pour envoyer les identifiants par e-mail.', sendWillMail: "L'utilisateur reçoit par e-mail le lien de l'application, son nom d'utilisateur et ce mot de passe temporaire.",
+  sendGiveYourself: "Communiquez vous-même le nom d'utilisateur et le mot de passe temporaire.", loginMailed: 'Enregistré. Identifiants envoyés à {e} (dans quelques minutes).',
+  NO_EMAIL: "Cet utilisateur n'a pas d'adresse e-mail.", kind_welcome: 'E-mail de bienvenue', kind_temp_password: 'Mot de passe temporaire', kind_reset: 'Réinitialisation du mot de passe',
+  mailWelcomeSubject: 'Votre compte JPH Réunions', mailWelcomeTitle: 'Bienvenue dans JPH Réunions',
+  mailWelcomeIntro: "Un compte a été créé pour vous dans JPH Réunions, l'application de nos réunions de maintenance et du suivi des actions. Vos identifiants :",
+  mailTempSubject: 'Votre nouveau mot de passe temporaire – JPH Réunions', mailTempTitle: 'Nouveau mot de passe temporaire', mailTempIntro: 'Votre administrateur vous a attribué un nouveau mot de passe temporaire :',
+  mailTempPassword: 'Mot de passe temporaire', mailMustChange: 'Il vous sera demandé de choisir votre propre mot de passe à la première connexion.',
+  mailYouAreAdmin: "Vous êtes administrateur de l'application.", mailYourProjects: 'Vos projets', mailOpenApp: 'Ouvrir JPH Réunions',
+  mailInstallHint: 'Astuce : installez-la sur votre téléphone — Android Chrome : menu › Installer l’application ; iPhone Safari : Partager › Sur l’écran d’accueil.',
+  mailResetSubject: 'Réinitialiser votre mot de passe JPH Réunions', mailResetTitle: 'Réinitialiser votre mot de passe', mailResetButton: 'Choisir un nouveau mot de passe',
+  mailResetIntro: 'Quelqu’un (vous, normalement) a demandé à réinitialiser le mot de passe du compte « {u} ».', mailResetValid: 'Ce lien fonctionne une seule fois et pendant une heure.',
+  mailResetIgnore: "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.",
   // blocs, niveau JPH, KPI SAP
   jphLevel: 'Niveau JPH', jphLevelOption: 'Niveau JPH (tous projets et blocs)', jphLevelHint: 'Suivie dans tous les projets et toutes les réunions.',
   jphLevelInfo: 'Les actions de niveau JPH ({c}-0001…) concernent tous les projets et blocs : elles apparaissent dans chaque liste, tableau et suivi de réunion. Les administrateurs les créent.',

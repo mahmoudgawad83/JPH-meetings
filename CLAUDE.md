@@ -67,5 +67,10 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `sap_values` (kpi, bloc, day), `projects.sap_target_perf/qual` (`set_sap_targets`). Score rule `sapScore` / `sapFigures`
   in `mom.js` (on target ÷ counted KPIs with target and value; latest upload ≤ day, 7 days back). UI and Excel upload
   (header cells start with the code; rows matched on `sap_entity`) in `web/sap.js`.
+- Accounts: a password set by an admin for someone else is temporary (`profiles.must_change_password`; the app shows
+  `renderMustChange` until the user sets their own). Welcome / temporary-password e-mails: `admin_send_login` →
+  `email_requests` kind `welcome` / `temp_password` + `account_secrets` (service role only, deleted after sending).
+  Forgot password: `request_password_reset(username)` (anon, max 3/h, silent for unknown users) → kind `reset`, link
+  `#/reset?token=…` valid 1 h, once; `reset_password(token, password)`. Sent by `processAccounts` in `jobs/run.mjs`.
 - Real-time: `live(tables, refresh)` in `core.js` (Supabase Realtime postgres_changes; tables are in the
   `supabase_realtime` publication via schema.sql). Refresh waits while the user types or a dialog is open; keeps scroll.

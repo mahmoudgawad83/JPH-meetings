@@ -67,6 +67,9 @@ Everything sent is listed in **Admin › E-mails**.
    set the project's blocs (e.g. Bloc 7, Bloc 8) and each bloc's row name in the SAP KPI file (e.g. `JESA-JPH-BLOC7`).
    The **SAP** button sets the SAP KPI targets, direction, yellow limit and the Performance / Quality targets.
    A `JPH` entry is created automatically for JPH-level actions (all projects and blocs; created by administrators).
-3. **Admin → Users**: create the logins and set each person's role per project.
+3. **Admin → Users**: create the logins and set each person's role per project. A temporary password is suggested;
+   with an e-mail address, tick "E-mail the login details" to send a welcome e-mail. Everyone must choose their own
+   password at the first sign-in; "Forgot your password?" on the sign-in page e-mails a reset link (needs an e-mail
+   address on the account and the e-mail job set up).
 4. **Admin → Settings**: sender name, reminder time, weekly summary day and time.
 5. Install on a phone: Android Chrome → menu → **Install app**; iPhone Safari → Share → **Add to Home Screen**.

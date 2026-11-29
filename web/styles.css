@@ -611,3 +611,7 @@ body.run-mode .live-dot { bottom: var(--s4); }
 td.kst-c-good { background: #ECFDF5; } td.kst-c-warn { background: #FFFBEB; } td.kst-c-bad { background: #FFF7ED; }
 .err-box { padding: var(--s3); border-radius: var(--r-sm); background: #FEF2F2; color: var(--danger); }
 .run .sap-fig.big .sf-val { font-size: 44px; }
+
+/* Password pages */
+.forgot-link { justify-self: center; text-align: center; }
+.ok-msg { color: var(--success); font-weight: 600; }

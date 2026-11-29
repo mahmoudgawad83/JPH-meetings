@@ -132,6 +132,59 @@ async function processMinutes() {
   }
 }
 
+// ───────── 1b. Account e-mails: welcome / new temporary password / reset link ─────────
+// The secret (temporary password or reset token) is read once here and deleted after sending.
+async function accountEmail(req) {
+  const u = people[req.user_id];
+  const secretRow = (await sb.from('account_secrets').select('*').eq('request_id', req.id).maybeSingle()).data;
+  const done = async (status, error = null, to = []) => {
+    if (DRY) return;
+    await sb.from('email_requests').update({ status, error, recipients: to, sent_at: status === 'sent' ? new Date().toISOString() : null }).eq('id', req.id);
+    if (status !== 'queued') await sb.from('account_secrets').delete().eq('request_id', req.id);
+  };
+  if (!u || !secretRow) return done('skipped', 'Nothing to send (user or secret missing)');
+  if (req.kind === 'reset' && Date.now() - Date.parse(req.created_at) > 3600e3) return done('skipped', 'Reset link expired before it could be sent');
+  const lang = u.language || 'fr';
+  const tl = (k, v = {}) => t(k, v, lang);
+  const first = (u.full_name || u.username).split(' ')[0];
+  let subject, title, body;
+  if (req.kind === 'reset') {
+    const link = `${APP}#/reset?token=${encodeURIComponent(secretRow.secret)}`;
+    subject = tl('mailResetSubject'); title = tl('mailResetTitle');
+    body = [p(esc(tl('mailHello', { n: first }))), p(esc(tl('mailResetIntro', { u: u.username }))), button(link, tl('mailResetButton')),
+      p(esc(tl('mailResetValid')), true), p(`<span style="word-break:break-all;font-size:12px;color:#475569">${esc(link)}</span>`), p(esc(tl('mailResetIgnore')), true)].join('');
+  } else {
+    const mem = must(await sb.from('project_members').select('project_id, role').eq('user_id', u.id));
+    const prj = mem.length ? must(await sb.from('projects').select('id, code, name, active, is_global').in('id', mem.map((m) => m.project_id))) : [];
+    const roles = mem.map((m) => ({ role: m.role, projects: prj.find((x) => x.id === m.project_id) })).filter((r) => r.projects?.active && !r.projects.is_global);
+    const roleName = { chair: tl('roleChair'), planner: tl('rolePlanner'), member: tl('roleMember') };
+    subject = tl(req.kind === 'welcome' ? 'mailWelcomeSubject' : 'mailTempSubject'); title = tl(req.kind === 'welcome' ? 'mailWelcomeTitle' : 'mailTempTitle');
+    body = [p(esc(tl('mailHello', { n: first }))), p(esc(tl(req.kind === 'welcome' ? 'mailWelcomeIntro' : 'mailTempIntro'))),
+      table([], [[`<b>${esc(tl('username'))}</b>`, `<span style="font-family:Consolas,monospace;font-size:15px">${esc(u.username)}</span>`],
+        [`<b>${esc(tl('mailTempPassword'))}</b>`, `<span style="font-family:Consolas,monospace;font-size:15px">${esc(secretRow.secret)}</span>`]], ['40%']),
+      p(esc(tl('mailMustChange')), true),
+      req.kind === 'welcome' && u.role === 'admin' ? p(esc(tl('mailYouAreAdmin'))) : '',
+      req.kind === 'welcome' && roles.length ? h2(tl('mailYourProjects')) + list(roles.map((r) => `<b>${esc(r.projects.code)}</b> · ${esc(r.projects.name)} — ${esc(roleName[r.role] || r.role)}`)) : '',
+      button(`${APP}`, tl('mailOpenApp')),
+      req.kind === 'welcome' ? p(esc(tl('mailInstallHint')), true) : ''].join('');
+  }
+  const html = wrap({ title, preheader: subject, body, lang, appName: tl('appName'), footerNote: tl('mailFooterAuto') });
+  const res = await deliver({ kind: req.kind, related: `${req.kind}:${req.id}`, to: [{ email: u.email, name: u.full_name }], subject, html });
+  if (res.sent) await done('sent', null, res.to);
+  else if (emailEnabled) await done('skipped', 'No e-mail address');
+}
+async function processAccounts() {
+  let qy = sb.from('email_requests').select('*').in('kind', ['welcome', 'temp_password', 'reset']).order('created_at').limit(50);
+  qy = REQUEST ? qy.eq('id', REQUEST) : qy.eq('status', 'queued');
+  for (const req of must(await qy)) {
+    try { await accountEmail(req); }
+    catch (e) {
+      log(`account request ${req.id} failed: ${e.message}`);
+      if (!DRY) await sb.from('email_requests').update({ status: 'error', error: String(e.message).slice(0, 500) }).eq('id', req.id);
+    }
+  }
+}
+
 // ───────── 2. Daily reminder ─────────
 async function reminders() {
   const due = args.force === 'reminder' || (settings.email_reminders && nowMin >= toMinutes(settings.reminder_time) && nowMin < toMinutes(settings.reminder_time) + 180);
@@ -230,5 +283,6 @@ async function weekly() {
 }
 
 await processMinutes();
+await processAccounts();
 if (!REQUEST) { await reminders(); await weekly(); }
 log('done');

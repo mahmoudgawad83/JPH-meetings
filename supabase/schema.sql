@@ -1049,6 +1049,106 @@ begin
   end if;
 end $$;
 
+-- ───────────────────────── Build 11: welcome e-mail, temporary passwords, forgotten password ─────────────────────────
+-- A password set by an administrator is temporary: the user must choose their own at the next sign-in.
+alter table public.profiles add column if not exists must_change_password boolean not null default false;
+
+-- E-mail requests now also carry account e-mails (welcome / new temporary password / reset link).
+alter table public.email_requests drop constraint if exists email_requests_kind_check;
+alter table public.email_requests add constraint email_requests_kind_check check (kind in ('minutes','welcome','temp_password','reset'));
+alter table public.email_requests alter column meeting_id drop not null;
+alter table public.email_requests add column if not exists user_id uuid references public.profiles(id) on delete cascade;
+
+-- What the e-mail job must send but nobody may read: a temporary password or a reset link token.
+-- Only the e-mail job (service role) reads it; it is deleted once sent.
+create table if not exists public.account_secrets (
+  request_id bigint primary key references public.email_requests(id) on delete cascade,
+  secret text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.account_secrets enable row level security;           -- no policy: closed to app users
+revoke all on public.account_secrets from anon, authenticated;
+grant all on public.account_secrets to service_role;
+
+create table if not exists public.password_resets (
+  token_hash text primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+alter table public.password_resets enable row level security;
+revoke all on public.password_resets from anon, authenticated;
+grant all on public.password_resets to service_role;
+
+-- Passwords: set by an admin for someone else → temporary; set by the user → final.
+create or replace function public.admin_set_password(p_user uuid, p_password text) returns void
+language plpgsql security definer set search_path = public, auth, extensions as $$
+begin
+  if not public.is_admin() and p_user <> auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+  if length(coalesce(p_password, '')) < 8 then raise exception 'SHORT_PASSWORD'; end if;
+  update auth.users set encrypted_password = crypt(p_password, gen_salt('bf')), updated_at = now() where id = p_user;
+  update public.profiles set must_change_password = (p_user <> auth.uid()) where id = p_user;
+end $$;
+
+-- Admin: e-mail the login details (welcome) or a new temporary password to a user with an e-mail address.
+create or replace function public.admin_send_login(p_user uuid, p_password text, p_kind text default 'welcome') returns bigint
+language plpgsql security definer set search_path = public as $$
+declare v_id bigint;
+begin
+  if not public.is_admin() then raise exception 'NOT_ALLOWED'; end if;
+  if p_kind not in ('welcome','temp_password') then raise exception 'NOT_ALLOWED'; end if;
+  if coalesce((select email from profiles where id = p_user), '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'NO_EMAIL'; end if;
+  update public.profiles set must_change_password = true where id = p_user;
+  insert into email_requests (kind, user_id) values (p_kind, p_user) returning id into v_id;
+  insert into account_secrets (request_id, secret) values (v_id, p_password);
+  return v_id;
+end $$;
+revoke execute on function public.admin_send_login(uuid,text,text) from public, anon;
+grant execute on function public.admin_send_login(uuid,text,text) to authenticated;
+
+-- Forgotten password (login page, not signed in): e-mails a link valid one hour.
+-- Says nothing about whether the username exists; at most 3 requests per user per hour.
+create or replace function public.request_password_reset(p_username text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_user uuid; v_token text; v_id bigint;
+begin
+  select id into v_user from profiles
+    where username = lower(trim(coalesce(p_username, ''))) and active and email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$';
+  if v_user is null then return; end if;
+  if (select count(*) from password_resets where user_id = v_user and created_at > now() - interval '1 hour') >= 3 then return; end if;
+  v_token := encode(gen_random_bytes(24), 'hex');
+  insert into password_resets (token_hash, user_id, expires_at) values (encode(digest(v_token, 'sha256'), 'hex'), v_user, now() + interval '1 hour');
+  insert into email_requests (kind, user_id) values ('reset', v_user) returning id into v_id;
+  insert into account_secrets (request_id, secret) values (v_id, v_token);
+end $$;
+revoke execute on function public.request_password_reset(text) from public;
+grant execute on function public.request_password_reset(text) to anon, authenticated;
+
+-- The link from that e-mail: choose a new password (once, within the hour).
+create or replace function public.reset_password(p_token text, p_password text) returns text
+language plpgsql security definer set search_path = public, auth, extensions as $$
+declare r password_resets; v_name text;
+begin
+  select * into r from password_resets where token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex');
+  if not found or r.used_at is not null or r.expires_at < now() then raise exception 'BAD_TOKEN'; end if;
+  if length(coalesce(p_password, '')) < 8 then raise exception 'SHORT_PASSWORD'; end if;
+  update auth.users set encrypted_password = crypt(p_password, gen_salt('bf')), updated_at = now() where id = r.user_id;
+  update password_resets set used_at = now() where user_id = r.user_id and used_at is null;
+  update profiles set must_change_password = false where id = r.user_id returning username into v_name;
+  return v_name;
+end $$;
+revoke execute on function public.reset_password(text,text) from public;
+grant execute on function public.reset_password(text,text) to anon, authenticated;
+
+-- Admin › E-mails also lists account requests (meeting requests stay visible to their project).
+drop policy if exists email_requests_read on public.email_requests;
+create policy email_requests_read on public.email_requests for select to authenticated
+  using (public.is_admin() or (meeting_id is not null and public.meeting_project(meeting_id) in (select public.my_project_ids())));
+drop policy if exists email_requests_insert on public.email_requests;
+create policy email_requests_insert on public.email_requests for insert to authenticated
+  with check (kind = 'minutes' and meeting_id is not null and public.can_manage(public.meeting_project(meeting_id)) and status = 'queued');
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

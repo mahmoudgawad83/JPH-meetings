@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       request:
-        description: 'Internal: minutes request number (empty = normal run)'
+        description: 'Internal: e-mail request number (empty = normal run)'
         required: false
       force:
         description: 'Send now whatever the time'
