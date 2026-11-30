@@ -7,6 +7,7 @@ import {
   loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName, errText,
 } from './core.js';
 import { chartLib, track, destroyCharts, SERIES, kpiBadge, countUp } from './kpis.js';
+import { parseSapSheet as parseFile, csvIntoWorkbook, sapRows } from './sap-parse.js';
 
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
 const fmtV = (k, v) => (v === null || v === undefined || v === '' ? '—' : `${Number(v).toLocaleString(locale(), { maximumFractionDigits: k.decimals ?? 0, minimumFractionDigits: k.decimals ?? 0 })}${k.unit === '%' ? ' %' : k.unit ? ` ${k.unit}` : ''}`);
@@ -95,57 +96,6 @@ export async function sapTemplate() {
   saveBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `SAP_KPI_template_${fileStamp()}.xlsx`);
 }
 
-// ───────── Reading an uploaded file ─────────
-const cellText = (c) => {
-  const v = c?.value;
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'object') { if (v.richText) return v.richText.map((r) => r.text).join(''); if ('result' in v) return String(v.result ?? ''); if (v.text) return String(v.text); }
-  return String(v);
-};
-function cellNumber(c) {
-  let v = c?.value;
-  if (v && typeof v === 'object') v = 'result' in v ? v.result : v.richText ? v.richText.map((r) => r.text).join('') : v.text;
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v === 'number') return /%/.test(c.numFmt || '') ? Math.round(v * 10000) / 100 : v;
-  const s = String(v).trim().replace(/\s/g, '').replace(',', '.');
-  if (!s || /^(NA|N\/A|-|—)$/i.test(s)) return null;
-  const n = parseFloat(s.replace('%', ''));
-  return Number.isFinite(n) ? n : null;
-}
-// Returns { matched: [{ bloc, project, values: Map(code → value) }], unknownRows, columns: Map(col → code), missingCodes }
-export function parseSapSheet(wb, kpis) {
-  const codes = [...new Set(kpis.map((k) => k.code))];
-  const byName = new Map(kpis.flatMap((k) => [[norm(k.name_fr), k.code], [norm(k.name_en), k.code]]));
-  const codeOf = (txt) => {
-    const m = String(txt).trim().match(/^([A-Z]\d{2})\b/i);
-    if (m && codes.includes(m[1].toUpperCase())) return m[1].toUpperCase();
-    return byName.get(norm(txt)) || null;
-  };
-  let best = null;
-  wb.eachSheet((ws) => {
-    for (let r = 1; r <= Math.min(ws.rowCount, 15); r++) {
-      const cols = new Map();
-      ws.getRow(r).eachCell((c, ci) => { const code = codeOf(cellText(c)); if (code && ![...cols.values()].includes(code)) cols.set(ci, code); });
-      if (cols.size >= 3 && (!best || cols.size > best.cols.size)) best = { ws, header: r, cols };
-    }
-  });
-  if (!best) return null;
-  const blocs = state.blocs.filter((b) => b.active && b.sap_entity);
-  const entityCol = (() => { let ci = 1; best.ws.getRow(best.header).eachCell((c, i) => { if (/entit|entity|bloc/i.test(cellText(c)) && ci === 1) ci = i; }); return ci; })();
-  const matched = [], unknownRows = [];
-  for (let r = best.header + 1; r <= best.ws.rowCount; r++) {
-    const row = best.ws.getRow(r);
-    const name = cellText(row.getCell(entityCol)).trim();
-    if (!name) continue;
-    const bloc = blocs.find((b) => norm(b.sap_entity) === norm(name));
-    if (!bloc) { unknownRows.push(name); continue; }
-    const values = new Map();
-    for (const [ci, code] of best.cols) values.set(code, cellNumber(row.getCell(ci)));
-    matched.push({ bloc, project: projectById(bloc.project_id), values });
-  }
-  return { matched, unknownRows, columns: best.cols, missingCodes: codes.filter((c) => ![...best.cols.values()].includes(c)), sheet: best.ws.name };
-}
-
 // ───────── Upload dialog: file + day → preview → save ─────────
 export async function sapUploadDialog(onDone, day0 = today()) {
   let parsed = null, kpis = [];
@@ -153,7 +103,7 @@ export async function sapUploadDialog(onDone, day0 = today()) {
     <div class="info">${icon('info')}<p class="small">${esc(t('sapUploadHelp'))}</p></div>
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('sapDay'))}</span><input class="input" type="date" name="day" value="${esc(day0)}" max="${today()}"></label>
-      <label class="field"><span class="lbl">${esc(t('sapFile'))}</span><input class="input" type="file" name="file" accept=".xlsx"></label>
+      <label class="field"><span class="lbl">${esc(t('sapFile'))}</span><input class="input" type="file" name="file" accept=".xlsx,.csv"></label>
     </div>
     <div id="sapPreview"></div>
     <div class="dialog-foot"><button class="btn ghost" type="button" id="tplBtn" style="margin-inline-end:auto">${icon('download')}${esc(t('sapTemplate'))}</button><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" disabled>${esc(t('sapSave'))}</button></div></form>`, (d) => {
@@ -163,9 +113,11 @@ export async function sapUploadDialog(onDone, day0 = today()) {
       const file = f.elements.file.files[0]; if (!file) return;
       await loadScript(EXCELJS);
       const wb = new window.ExcelJS.Workbook();
-      try { await wb.xlsx.load(await file.arrayBuffer()); } catch { box.innerHTML = `<p class="err-box">${esc(t('sapBadFile'))}</p>`; return; }
+      try { if (/\.csv$/i.test(file.name)) csvIntoWorkbook(await file.text(), wb); else await wb.xlsx.load(await file.arrayBuffer()); }
+      catch { box.innerHTML = `<p class="err-box">${esc(t('sapBadFile'))}</p>`; return; }
       kpis = await loadSapKpis([...new Set(state.blocs.map((b) => b.project_id))].filter((pid) => activeProjects().some((p) => p.id === pid)));
-      parsed = parseSapSheet(wb, kpis);
+      parsed = parseFile(wb, kpis, state.blocs);
+      if (parsed) parsed.matched.forEach((m) => { m.project = projectById(m.bloc.project_id); });
       if (!parsed) { box.innerHTML = `<p class="err-box">${esc(t('sapNoColumns'))}</p>`; save.disabled = true; return; }
       box.innerHTML = previewHtml(parsed, kpis);
       save.disabled = !parsed.matched.some((m) => canManage(m.project?.id));

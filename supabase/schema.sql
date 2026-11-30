@@ -1197,6 +1197,52 @@ end $$;
 revoke execute on function public.admin_delete_project(int) from public, anon;
 grant execute on function public.admin_delete_project(int) to authenticated;
 
+-- ───────────────────────── Build 14: SAP KPI file read daily from Google Drive ─────────────────────────
+-- The e-mail job reads the SAP file from Google Drive at the chosen time (service account, read-only) and saves
+-- the figures for the previous day (or the same day). Each attempt is logged in sap_imports.
+alter table public.settings add column if not exists sap_drive_enabled boolean not null default false;
+alter table public.settings add column if not exists sap_drive_file text not null default '';      -- link or file id
+alter table public.settings add column if not exists sap_import_time text not null default '07:00';
+alter table public.settings add column if not exists sap_day_offset int not null default 1;
+alter table public.settings drop constraint if exists settings_sap_time_chk;
+alter table public.settings add constraint settings_sap_time_chk check (sap_import_time ~ '^[0-2][0-9]:[0-5][0-9]$' and sap_day_offset between 0 and 1);
+
+create table if not exists public.sap_imports (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+  source text not null default 'drive',
+  file_name text not null default '',
+  file_modified timestamptz,
+  day date,
+  status text not null check (status in ('ok','partial','unchanged','error')),
+  blocs int not null default 0,
+  values_saved int not null default 0,
+  message text not null default ''
+);
+create index if not exists sap_imports_created on public.sap_imports (created_at desc);
+alter table public.sap_imports enable row level security;
+drop policy if exists sap_imports_read on public.sap_imports;
+create policy sap_imports_read on public.sap_imports for select to authenticated using (true);
+grant select on public.sap_imports to authenticated;
+grant all on public.sap_imports to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+
+-- "Import now" (administrators, chairs and planners): queues a request the e-mail job picks up at once.
+alter table public.email_requests drop constraint if exists email_requests_kind_check;
+alter table public.email_requests add constraint email_requests_kind_check check (kind in ('minutes','welcome','temp_password','reset','sap_import'));
+create or replace function public.request_sap_import() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare v_id bigint;
+begin
+  if not (public.is_admin() or exists (select 1 from project_members where user_id = auth.uid() and role in ('chair','planner'))) then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  insert into email_requests (kind, created_by) values ('sap_import', auth.uid()) returning id into v_id;
+  return v_id;
+end $$;
+revoke execute on function public.request_sap_import() from public, anon;
+grant execute on function public.request_sap_import() to authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

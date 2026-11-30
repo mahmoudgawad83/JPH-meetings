@@ -35,6 +35,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           EMAIL_PROVIDER: ${{ vars.EMAIL_PROVIDER || 'brevo' }}
           EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
+          GOOGLE_SA_KEY: ${{ secrets.GOOGLE_SA_KEY }}
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           APP_URL: ${{ vars.APP_URL }}
         run: |

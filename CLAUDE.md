@@ -88,3 +88,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `applyLook` / `lookPicker` in `core.js` (fonts for a look are loaded on demand from Google Fonts).
 - Real-time: `live(tables, refresh)` in `core.js` (Supabase Realtime postgres_changes; tables are in the
   `supabase_realtime` publication via schema.sql). Refresh waits while the user types or a dialog is open; keeps scroll.
+- SAP from Google Drive: settings `sap_drive_enabled`, `sap_drive_file`, `sap_import_time`, `sap_day_offset`; `sapImport()` in
+  `jobs/run.mjs` (service account, secret `GOOGLE_SA_KEY`, `jobs/lib/drive.mjs`, read-only; skipped when the file is unchanged),
+  log `sap_imports`, "Import now" = `request_sap_import()` → `email_requests` kind `sap_import`; admins get one alert e-mail
+  (`sap:<day>`) 3 h after the import time if nothing was imported. File parsing shared in `web/sap-parse.js` (xlsx + csv).

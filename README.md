@@ -31,4 +31,5 @@ Same platform as JPH Housekeeping. Setup: see [docs/SETUP.md](docs/SETUP.md).
 - ✅ Kanban boards (status, due date), Waiting status, display size, collapsible menu
 - ✅ Blocs per project (meetings pick blocs; actions belong to blocs or to the JPH level, followed up everywhere)
 - ✅ Daily KPIs per bloc; SAP PM KPIs per bloc from a daily Excel upload → Performance and Quality figures
-  (KPI page tab, dashboard, meeting KPI item, minutes, weekly e-mail)
+  (KPI page tab, dashboard, meeting KPI item, minutes, weekly e-mail); the file (.xlsx / .csv) can also be read
+  automatically every morning from Google Drive (Admin › Settings)

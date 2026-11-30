@@ -20,6 +20,9 @@ import { minutesModel, drawMinutesPdf, dmy, kpiStatus, kpiNum, kpiTarget, sapFig
 import { zonedParts, addDays, toMinutes, isoWeek } from './lib/time.mjs';
 import { emailEnabled, sendEmail } from './lib/email.mjs';
 import { loadMeetingData } from './lib/data.mjs';
+import ExcelJS from 'exceljs';
+import { driveConfigured, fileIdFrom, fileInfo, download, serviceAccountEmail } from './lib/drive.mjs';
+import { parseSapSheet, csvIntoWorkbook, sapRows } from '../web/sap-parse.js';
 import { wrap, h2, p, list, table, kpis, button, esc, statusBadge, badge } from './lib/mail.mjs';
 
 applyPlugin(jsPDF);
@@ -186,6 +189,63 @@ async function processAccounts() {
   }
 }
 
+// ───────── 1c. SAP KPI file from Google Drive (daily, plus "Import now") ─────────
+// At settings.sap_import_time, read the shared file and save its figures for yesterday (or today, per settings).
+// Retried every hour until a new version of the file is found; administrators are told once if it has not arrived
+// three hours after the import time.
+async function sapImport() {
+  const asked = must(await sb.from('email_requests').select('*').eq('kind', 'sap_import').eq('status', 'queued').order('created_at'));
+  const finishRequests = async (status, error = null) => { if (!DRY && asked.length) await sb.from('email_requests').update({ status, error, sent_at: new Date().toISOString() }).in('id', asked.map((r) => r.id)); };
+  const due = settings.sap_drive_enabled && nowMin >= toMinutes(settings.sap_import_time || '07:00');
+  if (!asked.length && !due) return;
+  const day = addDays(today, -(settings.sap_day_offset ?? 1));
+  const record = async (row) => { log(`SAP import ${row.status}: ${row.message}`); if (!DRY) await sb.from('sap_imports').insert({ source: 'drive', file_name: '', file_modified: null, day, blocs: 0, values_saved: 0, message: '', ...row }); };
+  if (!driveConfigured || !fileIdFrom(settings.sap_drive_file)) {
+    if (asked.length) { await record({ status: 'error', message: !driveConfigured ? 'Google service account key (GOOGLE_SA_KEY) is not set in GitHub.' : 'No Google Drive file is set in Admin › Settings.' }); await finishRequests('error', 'not configured'); }
+    return;
+  }
+  const done = must(await sb.from('sap_imports').select('*').in('status', ['ok', 'partial']).order('created_at', { ascending: false }).limit(1))[0];
+  if (!asked.length && done && done.day === day) return; // today's import already done
+  try {
+    const info = await fileInfo(fileIdFrom(settings.sap_drive_file));
+    if (!asked.length && done && done.file_modified && Date.parse(done.file_modified) === Date.parse(info.modifiedTime)) {
+      // The script has not refreshed the file yet: note it once, tell administrators after 3 hours.
+      const noted = must(await sb.from('sap_imports').select('id').eq('day', day).eq('status', 'unchanged').limit(1)).length;
+      if (!noted) await record({ status: 'unchanged', file_name: info.name, file_modified: info.modifiedTime, message: `The file has not changed since ${dmy(done.file_modified, TZ)}: waiting for the new version.` });
+      if (nowMin >= toMinutes(settings.sap_import_time || '07:00') + 180) await sapAlert(day, info.name);
+      return;
+    }
+    const { buffer, kind } = await download(info);
+    const wb = new ExcelJS.Workbook();
+    if (kind === 'csv') csvIntoWorkbook(buffer.toString('utf8'), wb); else await wb.xlsx.load(buffer);
+    const [kpis, blocs] = await Promise.all([sb.from('sap_kpis').select('*').eq('active', true).then(must), sb.from('blocs').select('*').eq('active', true).then(must)]);
+    const parsed = parseSapSheet(wb, kpis, blocs);
+    if (!parsed) throw new Error('No KPI columns found (headers must start with P01…P14, Q01…Q08).');
+    const rows = sapRows(parsed, kpis, day);
+    if (!DRY && rows.length) { const { error } = await sb.from('sap_values').upsert(rows, { onConflict: 'sap_kpi_id,bloc_id,day' }); if (error) throw new Error(error.message); }
+    const missing = parsed.missingBlocs.map((b) => b.sap_entity);
+    await record({ status: missing.length || !parsed.matched.length ? 'partial' : 'ok', file_name: info.name, file_modified: info.modifiedTime, blocs: parsed.matched.length, values_saved: rows.length,
+      message: [`${parsed.matched.length} bloc(s), ${rows.length} values for ${dmy(day, TZ)}`, missing.length ? `not in the file: ${missing.join(', ')}` : '', parsed.missingCodes.length ? `columns missing: ${parsed.missingCodes.join(', ')}` : ''].filter(Boolean).join(' · ') });
+    await finishRequests('sent');
+  } catch (e) {
+    await record({ status: 'error', message: String(e.message).slice(0, 500) });
+    await finishRequests('error', String(e.message).slice(0, 300));
+    if (due && nowMin >= toMinutes(settings.sap_import_time || '07:00') + 180) await sapAlert(day, '', e.message);
+  }
+}
+async function sapAlert(day, fileName, error = '') {
+  const related = `sap:${day}`;
+  if (!DRY && await alreadySent('sap_alert', related)) return;
+  const admins = Object.values(people).filter((u) => u.role === 'admin' && u.active && EMAIL_RE.test(u.email || ''));
+  for (const u of admins) {
+    const lang = u.language || 'fr';
+    const body = [p(esc(t('mailHello', { n: (u.full_name || u.username).split(' ')[0] }, lang))), p(esc(t(error ? 'mailSapError' : 'mailSapStale', { d: dmy(day, TZ), f: fileName, e: error }, lang))),
+      p(esc(t('mailSapHint', { a: serviceAccountEmail() }, lang)), true), button(`${APP}#/admin/settings`, t('mailOpenSettings', {}, lang))].join('');
+    await deliver({ kind: 'sap_alert', related, to: [{ email: u.email, name: u.full_name }], subject: t('mailSapSubject', { d: dmy(day, TZ) }, lang),
+      html: wrap({ title: t('mailSapSubject', { d: dmy(day, TZ) }, lang), body, lang, appName: t('appName', {}, lang), footerNote: t('mailFooterAuto', {}, lang) }) });
+  }
+}
+
 // ───────── 2. Daily reminder ─────────
 async function reminders() {
   const due = args.force === 'reminder' || (settings.email_reminders && nowMin >= toMinutes(settings.reminder_time) && nowMin < toMinutes(settings.reminder_time) + 180);
@@ -286,5 +346,6 @@ async function weekly() {
 
 await processMinutes();
 await processAccounts();
+await sapImport().catch((e) => log(`SAP import failed: ${e.message}`));
 if (!REQUEST) { await reminders(); await weekly(); }
 log('done');

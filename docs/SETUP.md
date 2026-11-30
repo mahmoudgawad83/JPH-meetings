@@ -73,3 +73,20 @@ Everything sent is listed in **Admin › E-mails**.
    address on the account and the e-mail job set up).
 4. **Admin → Settings**: sender name, reminder time, weekly summary day and time.
 5. Install on a phone: Android Chrome → menu → **Install app**; iPhone Safari → Share → **Add to Home Screen**.
+
+## 6. SAP KPI file from Google Drive (optional, admin, ~10 min)
+The e-mail job can read the daily SAP KPI file (.xlsx, .csv or a Google Sheet; one row per bloc) from Google Drive
+every day and save the figures for the previous day. It uses a **service account** with read-only access: it sees
+only the files shared with it.
+1. Google Cloud console, the project already used for Housekeeping → **IAM & Admin → Service accounts → Create**
+   (name `jph-meetings-sap`, no roles). Open it → **Keys → Add key → JSON**: a .json file downloads.
+   (APIs & Services → Library: **Google Drive API** must be enabled.)
+2. GitHub, repository `JPH-meetings` → **Settings → Secrets and variables → Actions → New repository secret**:
+   name `GOOGLE_SA_KEY`, value = the whole content of the .json file. Then delete the .json file from your computer.
+3. Google Drive: right-click the SAP file → **Share** → add the service account address
+   (`jph-meetings-sap@…iam.gserviceaccount.com`) as **Viewer**. Copy the file link.
+4. App → **Admin › Settings › SAP KPIs from Google Drive**: tick the option, paste the link, set the time (e.g. 07:00)
+   and "the previous day", **Save**, then **Import now**. The result appears in the list below within a few minutes.
+
+The job runs hourly at :17, so a 07:00 import happens at about 07:17. A file that has not changed since the last
+import is not read again. If nothing could be imported 3 hours after the import time, administrators get one e-mail.

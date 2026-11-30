@@ -599,16 +599,43 @@ async function adminSettings(pane) {
       <label class="field"><span class="lbl">${esc(t('weeklyRecipients'))}</span><textarea class="input" name="weekly_recipients" rows="2" style="min-height:72px">${esc((s.weekly_recipients || []).join(', '))}</textarea><span class="hint">${esc(t('commaSeparated'))}</span></label>
     </fieldset>
     <fieldset class="stack-sm" style="border-top:1px solid var(--border);padding-top:var(--s4)">
+      <h2>${esc(t('sapDriveTitle'))}</h2><p class="small muted">${esc(t('sapDriveHelp'))}</p>
+      <label class="check"><input type="checkbox" name="sap_drive_enabled" ${s.sap_drive_enabled ? 'checked' : ''}><span>${esc(t('sapDriveEnable'))}</span></label>
+      <label class="field"><span class="lbl">${esc(t('sapDriveFile'))}</span><input class="input" name="sap_drive_file" value="${esc(s.sap_drive_file || '')}" placeholder="https://drive.google.com/file/d/…/view"><span class="hint">${esc(t('sapDriveFileHint'))}</span></label>
+      <div class="form-grid two">
+        <label class="field"><span class="lbl">${esc(t('sapImportTime'))}</span><input class="input" type="time" name="sap_import_time" value="${esc(s.sap_import_time || '07:00')}"></label>
+        <label class="field"><span class="lbl">${esc(t('sapDayOffset'))}</span><select class="input" name="sap_day_offset"><option value="1" ${(s.sap_day_offset ?? 1) === 1 ? 'selected' : ''}>${esc(t('sapDayPrev'))}</option><option value="0" ${s.sap_day_offset === 0 ? 'selected' : ''}>${esc(t('sapDaySame'))}</option></select></label>
+      </div>
+      <div class="row wrap"><button class="btn" type="button" id="sapNow">${icon('download')}${esc(t('sapImportNow'))}</button><span class="small muted">${esc(t('sapImportNowHint'))}</span></div>
+      <div id="sapLog"></div>
+    </fieldset>
+    <fieldset class="stack-sm" style="border-top:1px solid var(--border);padding-top:var(--s4)">
       <h2>${esc(t('lookDefaultTitle'))}</h2><p class="small muted">${esc(t('lookHintAdmin'))}</p>
       ${lookPicker(LOOKS.includes(s.look === 'executive' ? 'classic' : s.look) ? (s.look === 'executive' ? 'classic' : s.look) : 'classic')}
     </fieldset>
     <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`;
   const f = pane.querySelector('#setForm');
+  // Latest SAP imports (automatic or "Import now"), refreshed live.
+  const drawSapLog = async () => {
+    const box = pane.querySelector('#sapLog'); if (!box) return;
+    const rows = await q(sb.from('sap_imports').select('*').order('created_at', { ascending: false }).limit(8)).catch(() => []);
+    box.innerHTML = rows.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('when'))}</th><th>${esc(t('day'))}</th><th>${esc(t('status'))}</th><th>${esc(t('sapImportMsg'))}</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td class="nowrap small">${esc(fmtDateTime(r.created_at))}</td><td class="nowrap small">${r.day ? esc(fmtDate(r.day)) : '—'}</td><td><span class="badge ${{ ok: 'st-done', partial: 'mtg-planned', unchanged: 'mtg-planned', error: 'late' }[r.status] || ''}">${esc(t(`sapImp_${r.status}`))}</span></td><td class="small">${esc(r.file_name ? `${r.file_name} · ` : '')}${esc(r.message)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<p class="small muted">${esc(t('sapNoImports'))}</p>`;
+  };
+  drawSapLog();
+  live(['sap_imports'], drawSapLog);
+  pane.querySelector('#sapNow').onclick = (e) => busy(e.currentTarget, async () => {
+    const { error } = await sb.rpc('request_sap_import'); if (error) throw error;
+    toast(t('sapImportQueued'));
+  });
   const emails = () => f.elements.weekly_recipients.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   f.onsubmit = (e) => {
     e.preventDefault();
     const ok = validate(f, {
       sender_name: (v) => (v ? '' : t('required')),
+      sap_import_time: (v) => (/^\d\d:\d\d$/.test(v) ? '' : t('required')),
+      sap_drive_file: (v) => (!f.elements.sap_drive_enabled.checked || /[A-Za-z0-9_-]{20,}/.test(v) ? '' : t('sapDriveFileBad')),
       timezone: (v) => (v ? '' : t('required')),
       reminder_time: (v) => (/^\d\d:\d\d$/.test(v) ? '' : t('required')),
       weekly_time: (v) => (/^\d\d:\d\d$/.test(v) ? '' : t('required')),
@@ -624,6 +651,7 @@ async function adminSettings(pane) {
         reminder_time: el.reminder_time.value, reminder_days_ahead: Number(el.reminder_days_ahead.value),
         weekly_day: Number(el.weekly_day.value), weekly_time: el.weekly_time.value, weekly_recipients: emails(), weekly_language: el.weekly_language.value,
         look: el.look.value || 'classic',
+        sap_drive_enabled: el.sap_drive_enabled.checked, sap_drive_file: el.sap_drive_file.value.trim(), sap_import_time: el.sap_import_time.value || '07:00', sap_day_offset: Number(el.sap_day_offset.value),
         updated_at: new Date().toISOString(),
       };
       const { error: err } = await sb.from('settings').update(row).eq('id', 1); if (err) throw err;

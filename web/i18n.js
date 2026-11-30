@@ -95,6 +95,13 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  sapDriveTitle: 'SAP KPI file from Google Drive', sapDriveHelp: 'Every day at the chosen time, the e-mail job reads the SAP KPI file shared from Google Drive and saves its figures, like "Upload SAP file". It retries every hour until a new version is there, and e-mails the administrators if it has not arrived 3 hours later.',
+  sapDriveEnable: 'Import the SAP KPI file automatically every day', sapDriveFile: 'Link of the file in Google Drive (.xlsx, .csv or Google Sheet)', sapDriveFileHint: 'Share the file with the service account address as Viewer (see the admin guide), then paste its link here.',
+  sapDriveFileBad: 'Paste the link of the file (Share › Copy link).', sapImportTime: 'Import time', sapDayOffset: 'The figures are for', sapDayPrev: 'the previous day', sapDaySame: 'the same day',
+  sapImportNow: 'Import now', sapImportNowHint: 'Reads the file now (a few minutes).', sapImportQueued: 'Import started: the result appears below in a few minutes.', sapImportMsg: 'Result',
+  sapNoImports: 'No import yet.', sapImp_ok: 'Imported', sapImp_partial: 'Partly imported', sapImp_unchanged: 'File not updated yet', sapImp_error: 'Error',
+  mailSapSubject: 'SAP KPI file not imported for {d}', mailSapStale: 'The SAP KPI file ({f}) has not been updated, so the figures for {d} are not in JPH Meetings yet. The app keeps checking every hour.',
+  mailSapError: 'The SAP KPI file could not be imported for {d}: {e}', mailSapHint: 'Check that the export script ran and that the file is still shared with {a} (Viewer). You can also upload it by hand in KPIs › SAP KPIs.', mailOpenSettings: 'Open the settings',
   inUseKept: 'It has history, so it stays (inactive) to keep actions and minutes correct.', showInactive: 'Show inactive ({n})', deactivate: 'Deactivate', deactivated: 'Deactivated', DELETE_SELF: 'You cannot delete your own account.',
   confirmDeleteUser: 'Delete {n} for good? This cannot be undone.', confirmDeleteProject: 'Delete project {c} for good? Its blocs, members, series and KPI definitions go with it. This cannot be undone.',
   USER_IN_USE: 'This person already appears in actions, meetings or KPIs, so they cannot be deleted (the history would break). Deactivate them instead? They will not be able to sign in, and can be turned on again later.',
@@ -284,6 +291,13 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  sapDriveTitle: 'Fichier KPI SAP depuis Google Drive', sapDriveHelp: "Chaque jour à l'heure choisie, le job d'e-mails lit le fichier KPI SAP partagé depuis Google Drive et enregistre ses chiffres, comme « Importer le fichier SAP ». Il réessaie toutes les heures jusqu'à trouver une nouvelle version, et prévient les administrateurs par e-mail si elle n'est pas arrivée 3 heures plus tard.",
+  sapDriveEnable: 'Importer automatiquement le fichier KPI SAP chaque jour', sapDriveFile: 'Lien du fichier dans Google Drive (.xlsx, .csv ou Google Sheets)', sapDriveFileHint: "Partagez le fichier avec l'adresse du compte de service en Lecteur (voir le guide administrateur), puis collez son lien ici.",
+  sapDriveFileBad: 'Collez le lien du fichier (Partager › Copier le lien).', sapImportTime: "Heure d'import", sapDayOffset: 'Les chiffres concernent', sapDayPrev: 'la veille', sapDaySame: 'le jour même',
+  sapImportNow: 'Importer maintenant', sapImportNowHint: 'Lit le fichier maintenant (quelques minutes).', sapImportQueued: 'Import lancé : le résultat apparaît ci-dessous dans quelques minutes.', sapImportMsg: 'Résultat',
+  sapNoImports: 'Aucun import pour le moment.', sapImp_ok: 'Importé', sapImp_partial: 'Import partiel', sapImp_unchanged: 'Fichier pas encore mis à jour', sapImp_error: 'Erreur',
+  mailSapSubject: 'Fichier KPI SAP non importé pour le {d}', mailSapStale: "Le fichier KPI SAP ({f}) n'a pas été mis à jour : les chiffres du {d} ne sont pas encore dans JPH Réunions. L'application vérifie toutes les heures.",
+  mailSapError: "Le fichier KPI SAP n'a pas pu être importé pour le {d} : {e}", mailSapHint: "Vérifiez que le script d'export a tourné et que le fichier est toujours partagé avec {a} (Lecteur). Vous pouvez aussi l'importer à la main dans KPI › KPI SAP.", mailOpenSettings: 'Ouvrir les paramètres',
   inUseKept: "Il a un historique : il reste (inactif) pour garder les actions et comptes rendus corrects.", showInactive: 'Afficher les inactifs ({n})', deactivate: 'Désactiver', deactivated: 'Désactivé', DELETE_SELF: 'Vous ne pouvez pas supprimer votre propre compte.',
   confirmDeleteUser: 'Supprimer définitivement {n} ? Action irréversible.', confirmDeleteProject: 'Supprimer définitivement le projet {c} ? Ses blocs, membres, séries et définitions de KPI seront supprimés aussi. Action irréversible.',
   USER_IN_USE: "Cette personne figure déjà dans des actions, réunions ou KPI : elle ne peut pas être supprimée (l'historique serait faussé). La désactiver plutôt ? Elle ne pourra plus se connecter et pourra être réactivée plus tard.",
