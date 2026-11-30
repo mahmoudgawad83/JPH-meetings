@@ -83,8 +83,9 @@ only the files shared with it.
    (APIs & Services → Library: **Google Drive API** must be enabled.)
 2. GitHub, repository `JPH-meetings` → **Settings → Secrets and variables → Actions → New repository secret**:
    name `GOOGLE_SA_KEY`, value = the whole content of the .json file. Then delete the .json file from your computer.
-3. Google Drive: right-click the SAP file → **Share** → add the service account address
-   (`jph-meetings-sap@…iam.gserviceaccount.com`) as **Viewer**. Copy the file link.
+3. Google Drive: right-click the SAP file — or the folder that holds it (e.g. `JPH SAP`) — → **Share** → add the
+   service account address (`jph-meetings-sap@…iam.gserviceaccount.com`) as **Viewer**. Copy its link.
+   With a folder link, the most recently changed .xlsx / .csv / Google Sheet in the folder is read each day.
 4. App → **Admin › Settings › SAP KPIs from Google Drive**: tick the option, paste the link, set the time (e.g. 07:00)
    and "the previous day", **Save**, then **Import now**. The result appears in the list below within a few minutes.
 

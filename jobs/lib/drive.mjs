@@ -29,7 +29,7 @@ export const serviceAccountEmail = () => { try { return JSON.parse(RAW).client_e
 // Link (…/d/<id>/…, ?id=<id>) or bare id → file id.
 export function fileIdFrom(text) {
   const s = String(text || '').trim();
-  const m = s.match(/\/d\/([A-Za-z0-9_-]{20,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{20,})/);
+  const m = s.match(/\/(?:d|folders)\/([A-Za-z0-9_-]{20,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{20,})/);
   if (m) return m[1];
   return /^[A-Za-z0-9_-]{20,}$/.test(s) ? s : '';
 }
@@ -39,7 +39,20 @@ export async function fileInfo(id) {
   const j = await r.json().catch(() => ({}));
   if (r.status === 404) throw new Error(`File not found: share it with ${serviceAccountEmail()} (Viewer) and check the link`);
   if (!r.ok) throw new Error(`Drive error ${r.status}: ${j.error?.message || ''}`);
-  return j;
+  return j.mimeType === FOLDER ? newestInFolder(j) : j;
+}
+
+// A folder link: the most recently changed .xlsx / .csv / Google Sheet in it (not in sub-folders).
+const FOLDER = 'application/vnd.google-apps.folder';
+const SHEET_TYPES = ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.google-apps.spreadsheet', 'text/csv'];
+async function newestInFolder(folder) {
+  const qs = `'${folder.id}' in parents and trashed = false and (${SHEET_TYPES.map((m) => `mimeType = '${m}'`).join(' or ')} or name contains '.csv')`;
+  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(qs)}&orderBy=modifiedTime desc&pageSize=1&fields=files(id,name,mimeType,modifiedTime,size)&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${await token()}` } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Drive error ${r.status}: ${j.error?.message || ''}`);
+  if (!j.files?.length) throw new Error(`No .xlsx, .csv or Google Sheet in the folder "${folder.name}"`);
+  return j.files[0];
 }
 
 // Returns { buffer, kind: 'xlsx' | 'csv' } (Google Sheets are exported as .xlsx).

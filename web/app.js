@@ -601,7 +601,7 @@ async function adminSettings(pane) {
     <fieldset class="stack-sm" style="border-top:1px solid var(--border);padding-top:var(--s4)">
       <h2>${esc(t('sapDriveTitle'))}</h2><p class="small muted">${esc(t('sapDriveHelp'))}</p>
       <label class="check"><input type="checkbox" name="sap_drive_enabled" ${s.sap_drive_enabled ? 'checked' : ''}><span>${esc(t('sapDriveEnable'))}</span></label>
-      <label class="field"><span class="lbl">${esc(t('sapDriveFile'))}</span><input class="input" name="sap_drive_file" value="${esc(s.sap_drive_file || '')}" placeholder="https://drive.google.com/file/d/…/view"><span class="hint">${esc(t('sapDriveFileHint'))}</span></label>
+      <label class="field"><span class="lbl">${esc(t('sapDriveFile'))}</span><input class="input" name="sap_drive_file" value="${esc(s.sap_drive_file || '')}" placeholder="https://drive.google.com/drive/folders/…"><span class="hint">${esc(t('sapDriveFileHint'))}</span></label>
       <div class="form-grid two">
         <label class="field"><span class="lbl">${esc(t('sapImportTime'))}</span><input class="input" type="time" name="sap_import_time" value="${esc(s.sap_import_time || '07:00')}"></label>
         <label class="field"><span class="lbl">${esc(t('sapDayOffset'))}</span><select class="input" name="sap_day_offset"><option value="1" ${(s.sap_day_offset ?? 1) === 1 ? 'selected' : ''}>${esc(t('sapDayPrev'))}</option><option value="0" ${s.sap_day_offset === 0 ? 'selected' : ''}>${esc(t('sapDaySame'))}</option></select></label>
