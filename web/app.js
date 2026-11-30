@@ -3,7 +3,7 @@ import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
   fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
-  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
@@ -198,8 +198,11 @@ async function renderDashboard() {
   const projects = activeProjects();
   const sel = projects.find((p) => p.id === state.projectFilter) ? state.projectFilter : null;
   const p = state.profile;
-  const head = `<div class="page-head"><div><h1>${esc(t('hello', { n: (p.full_name || p.username).split(' ')[0] }))}</h1><p class="muted">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p></div>
-    ${projects.length > 1 ? `<label class="field" style="min-width:220px"><span class="lbl">${esc(t('project'))}</span><select class="input" id="projSel"><option value="">${esc(t('allProjects'))}</option>${projects.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select></label>` : ''}</div>`;
+  const head = `<div class="dash-hero"><div><p class="eyebrow">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p><h1>${esc(t('hello', { n: (p.full_name || p.username).split(' ')[0] }))}</h1></div>
+    <div class="hero-tools">
+      ${projects.length > 1 ? `<label class="field" style="min-width:240px"><span class="sr">${esc(t('project'))}</span><select class="input" id="projSel"><option value="">${esc(t('allProjects'))}</option>${projects.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+      <a class="btn primary" id="heroBtn" href="#/meetings" hidden></a>
+    </div></div>`;
   if (!projects.length) return render('dashboard', head + `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`);
   const pq = sel ? `&project=${sel}` : '';
   const tiles = [
@@ -210,14 +213,14 @@ async function renderDashboard() {
     ['wait', 'pause', t('waitingTile'), `#/actions?status=waiting${pq}`],
   ];
   render('dashboard', head + `
-    <section id="dashSap" hidden></section>
-    <section id="dashKpis" hidden></section>
     <section class="kpis" aria-label="${esc(t('keyFigures'))}">${tiles.map(([k, ic, lbl, href]) => `<a class="kpi${k === 'late' ? ' late' : ''}" href="${href}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></a>`).join('')}</section>
-    <div class="dash-grid">
-      <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress,waiting">${esc(t('seeAll'))}</a></div><div id="myActions" class="stack-sm"><p class="muted">…</p></div></section>
-      <section><div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="stack-sm"><p class="muted">…</p></div></section>
+    <div class="dash-row">
+      <section><div class="sec-head"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress,waiting">${esc(t('seeAll'))}</a></div><div id="myActions" class="panel-list"><p class="muted" style="padding:16px 20px">…</p></div></section>
+      <section><div class="sec-head"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="panel-list"><p class="muted" style="padding:16px 20px">…</p></div></section>
     </div>
-    <section id="dashCharts"></section>`);
+    <section id="dashSap" class="dash-block" hidden></section>
+    <section id="dashKpis" class="dash-block" hidden></section>
+    <section id="dashCharts" class="dash-block"></section>`);
   const ps = document.getElementById('projSel');
   if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
 
@@ -245,6 +248,8 @@ async function renderDashboard() {
   const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
   const ma = document.getElementById('myActions'), nm = document.getElementById('nextMeetings');
   if (ma) { ma.innerHTML = mineRows.length ? mineRows.map((a) => actionRow(a)).join('') : `<div class="card flat empty small">${icon('done')}<p>${esc(t('noOpenMine'))}</p></div>`; bindActionCards(ma, renderDashboard); }
+  const hb = document.getElementById('heroBtn'), runnable = nextRows.find((m) => canManage(m.project_id));
+  if (hb && runnable) { hb.hidden = false; hb.href = runnable.status === 'in_progress' ? `#/run/${runnable.id}` : `#/meeting/${runnable.id}`; hb.innerHTML = `${icon(runnable.status === 'in_progress' ? 'screen' : 'play')}${esc(runnable.status === 'in_progress' ? t('resumeMeeting') : t('openNextMeeting', { t: runnable.title }))}`; }
   if (nm) nm.innerHTML = nextRows.length ? nextRows.map((m) => `<a class="list-card" href="#/meeting/${m.id}">
       <span class="date-chip"><b>${new Date(m.starts_at).getDate()}</b><span>${esc(new Date(m.starts_at).toLocaleDateString(locale(), { month: 'short' }))}</span></span>
       <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')} · ${esc(fmtDateTime(m.starts_at))}${m.location ? ` · ${esc(m.location)}` : ''}</span></span>
@@ -562,7 +567,7 @@ async function adminSettings(pane) {
     </fieldset>
     <fieldset class="stack-sm" style="border-top:1px solid var(--border);padding-top:var(--s4)">
       <h2>${esc(t('lookDefaultTitle'))}</h2><p class="small muted">${esc(t('lookHintAdmin'))}</p>
-      ${lookPicker(LOOKS.includes(s.look) ? s.look : 'classic')}
+      ${lookPicker(LOOKS.includes(s.look === 'executive' ? 'classic' : s.look) ? (s.look === 'executive' ? 'classic' : s.look) : 'classic')}
     </fieldset>
     <button class="btn primary" type="submit">${esc(t('save'))}</button></form>`;
   const f = pane.querySelector('#setForm');

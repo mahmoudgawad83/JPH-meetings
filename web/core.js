@@ -216,14 +216,17 @@ export function setSize(v) { try { localStorage.setItem('size', v); } catch { /*
 export const sizeRow = () => `<div class="lang-row size-row" role="group" aria-label="${esc(t('displaySize'))}">${Object.keys(SIZES).map((k) => `<button class="btn ghost" type="button" data-size="${k}" aria-pressed="${k === displaySize()}" title="${esc(t(`size_${k}`))}"><span class="sz sz-${k}" aria-hidden="true">A</span><span class="sr">${esc(t(`size_${k}`))}</span></button>`).join('')}</div>`;
 applySize();
 // Look (visual template): organisation default in Admin › Settings, personal choice per device in My account.
-export const LOOKS = ['classic', 'executive', 'engineering', 'corporate', 'soft'];
+// 'classic' is the base design (Executive since the 2026-11 redesign); a saved 'executive' means the same.
+export const LOOKS = ['classic', 'engineering', 'corporate', 'soft'];
+const normLook = (v) => (v === 'executive' ? 'classic' : v);
 const LOOK_FONTS = {
   executive: 'family=Inter+Tight:wght@600;700',
   engineering: 'family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600',
   soft: 'family=Manrope:wght@400;500;600;700;800',
 };
-export function myLook() { try { const v = localStorage.getItem('look'); return LOOKS.includes(v) ? v : ''; } catch { return ''; } }
-export const currentLook = () => myLook() || (LOOKS.includes(state.settings?.look) ? state.settings.look : 'classic');
+export function myLook() { try { const v = normLook(localStorage.getItem('look')); return LOOKS.includes(v) ? v : ''; } catch { return ''; } }
+export const orgLook = () => (LOOKS.includes(normLook(state.settings?.look)) ? normLook(state.settings.look) : 'classic');
+export const currentLook = () => myLook() || orgLook();
 export function applyLook(v = currentLook()) {
   document.documentElement.dataset.look = v;
   if (LOOK_FONTS[v] && !document.getElementById(`font-${v}`)) {
@@ -234,7 +237,7 @@ export function applyLook(v = currentLook()) {
 export function setMyLook(v) { try { if (v) localStorage.setItem('look', v); else localStorage.removeItem('look'); } catch { /* ignore */ } applyLook(); window.dispatchEvent(new Event('resize')); }
 // Picker: name="look"; with `withDefault`, an "organisation default" option (value "").
 const LOOK_SWATCH = {
-  classic: ['#F8FAFC', '#253C8D', '#FFFFFF', '#00BBED'], executive: ['#FFFFFF', '#253C8D', '#FFFFFF', '#E8ECF3'],
+  classic: ['#F5F7FB', '#253C8D', '#FFFFFF', '#E3E8F0'],
   engineering: ['#F3F5F8', '#9AA5B6', '#FFFFFF', '#0483BA'], corporate: ['#E2EEEF', '#253C8D', '#F8FCFD', '#0483BA'], soft: ['#F3F6FB', '#253C8D', '#FFFFFF', '#E6EEFB'],
 };
 export function lookPicker(current, withDefault = false) {
@@ -242,7 +245,7 @@ export function lookPicker(current, withDefault = false) {
     <span class="look-swatch" aria-hidden="true" style="background:${sw[0]}"><i style="background:${sw[1]}"></i><i style="background:${sw[2]};border:1px solid #DDE3EC"></i><i style="background:${sw[3]}"></i></span>
     <strong>${esc(title)}</strong><span class="small muted">${esc(desc)}</span></label>`;
   return `<div class="look-grid" role="radiogroup" aria-label="${esc(t('look'))}">
-    ${withDefault ? opt('', t('lookDefault'), t('lookDefaultHint', { l: t(`look_${LOOKS.includes(state.settings?.look) ? state.settings.look : 'classic'}`) }), LOOK_SWATCH[LOOKS.includes(state.settings?.look) ? state.settings.look : 'classic']) : ''}
+    ${withDefault ? opt('', t('lookDefault'), t('lookDefaultHint', { l: t(`look_${orgLook()}`) }), LOOK_SWATCH[orgLook()]) : ''}
     ${LOOKS.map((v) => opt(v, t(`look_${v}`), t(`look_${v}_hint`), LOOK_SWATCH[v])).join('')}</div>`;
 }
 applyLook(myLook() || 'classic');
@@ -260,16 +263,19 @@ const brand = (cls = '') => `<a class="brand ${cls}" href="#/"><img class="brand
 export function shell(active, content) {
   const items = navItems();
   const p = state.profile;
-  return `<a class="skip" href="#main">${esc(t('skip'))}</a><div class="shell${sideCollapsed() ? ' side-collapsed' : ''}">
-    <aside class="sidebar" aria-label="${esc(t('mainNav'))}">
-      <div class="side-head">${brand()}<button class="btn ghost icon-btn side-toggle" type="button" id="sideToggle" aria-expanded="${!sideCollapsed()}" aria-label="${esc(t(sideCollapsed() ? 'showMenu' : 'hideMenu'))}" title="${esc(t(sideCollapsed() ? 'showMenu' : 'hideMenu'))}">${icon('sidebar')}</button></div>
-      <nav>${items.map(([k, href, ic, lbl]) => `<a class="side-link" href="${href}"${k === active ? ' aria-current="page"' : ''} title="${esc(lbl)}">${icon(ic)}<span class="side-lbl">${esc(lbl)}</span></a>`).join('')}</nav>
-      <div class="side-foot" style="position:relative">
-        <button class="btn ghost user-btn" type="button" data-menu="m1" aria-haspopup="true" aria-expanded="false">
-          <span class="avatar" aria-hidden="true">${esc(initials(p))}</span><span class="grow side-lbl"><span style="display:block">${esc(p.full_name || p.username)}</span><span class="small muted">${esc(isAdmin() ? t('roleAdmin') : t('roleUser'))}</span></span>
-        </button>${userMenu('m1')}
+  // Desktop: one header bar (brand · navigation · account) and a full-width page. Phones: top bar + bottom navigation.
+  return `<a class="skip" href="#main">${esc(t('skip'))}</a><div class="shell">
+    <header class="appbar">
+      <div class="appbar-in">
+        ${brand()}
+        <nav class="top-links" aria-label="${esc(t('mainNav'))}">${items.map(([k, href, ic, lbl]) => `<a class="top-link" href="${href}"${k === active ? ' aria-current="page"' : ''}>${icon(ic)}<span>${esc(lbl)}</span></a>`).join('')}</nav>
+        <div style="position:relative">
+          <button class="btn ghost user-btn" type="button" data-menu="m1" aria-haspopup="true" aria-expanded="false">
+            <span class="avatar" aria-hidden="true">${esc(initials(p))}</span><span class="user-who"><span class="user-name">${esc(p.full_name || p.username)}</span><span class="small muted">${esc(isAdmin() ? t('roleAdmin') : t('roleUser'))}</span></span>${icon('down')}
+          </button>${userMenu('m1')}
+        </div>
       </div>
-    </aside>
+    </header>
     <div class="main-col">
       <header class="topbar">
         ${brand('grow')}

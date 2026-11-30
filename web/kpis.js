@@ -339,11 +339,11 @@ export async function dashboardKpis(box, projectIds) {
   });
   if (!box.isConnected) return;
   box.innerHTML = `<div class="row" style="justify-content:space-between"><h2 class="section-title">${esc(t('kpisToday'))}</h2><a class="small" href="#/kpis">${esc(t('seeAll'))}</a></div>
-    ${groups.map((g) => `${groups.length > 1 ? `<h3 class="small-h" style="margin-top:var(--s3)">${esc(g.p?.code || '')}${g.multi ? ` · ${esc(g.b.name)}` : ` · ${esc(g.p?.name || '')}`}</h3>` : ''}
+    <div class="kpi-groups">${groups.map((g) => `<div class="kpi-group">${groups.length > 1 ? `<h3 class="small-h">${esc(g.p?.code || '')}${g.multi ? ` · ${esc(g.b.name)}` : ` · ${esc(g.p?.name || '')}`}</h3>` : ''}
       <div class="kpi-tiles">${g.kpis.map((k) => { const v = latest(k, g.b.id); const st = kpiStatus(k, v?.value); const old = v && v.day !== today();
         return `<a class="kpi-tile kst-b-${st}" href="#/kpis?project=${k.project_id}&bloc=${g.b.id}"><span class="kt-name">${esc(k.name)}</span>
           <span class="kt-val num" data-count="${v?.value ?? ''}">${esc(fmtKpi(k, v?.value))}</span>
-          <span class="kt-foot">${kpiBadge(st)}${old ? `<span class="small muted">${esc(fmtDate(v.day))}</span>` : ''}${!v ? `<span class="small muted">${esc(t('kpiNoValue'))}</span>` : ''}</span></a>`; }).join('')}</div>`).join('')}`;
+          <span class="kt-foot">${kpiBadge(st)}${old ? `<span class="small muted">${esc(fmtDate(v.day))}</span>` : ''}${!v ? `<span class="small muted">${esc(t('kpiNoValue'))}</span>` : ''}</span></a>`; }).join('')}</div></div>`).join('')}</div>`;
   countUp(box);
 }
 

@@ -72,7 +72,10 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `email_requests` kind `welcome` / `temp_password` + `account_secrets` (service role only, deleted after sending).
   Forgot password: `request_password_reset(username)` (anon, max 3/h, silent for unknown users) → kind `reset`, link
   `#/reset?token=…` valid 1 h, once; `reset_password(token, password)`. Sent by `processAccounts` in `jobs/run.mjs`.
-- Looks (visual templates, all light): `classic` (default), `executive`, `engineering`, `corporate`, `soft`. CSS blocks
+- Base design (2026-11 redesign, from design direction A "Executive Clean"): desktop header bar (`.appbar`, no side menu),
+  full-width pages (`--page-w` 1440px), hairline panels on #F5F7FB, connected figure strips (`.kpis`), compact empty states,
+  Inter Tight for headings and figures. Dashboard order: figures › my actions | upcoming meetings › SAP › daily KPIs › trends.
+- Looks (visual templates, all light): `classic` = the base design, labelled "Executive (default)" (`executive` is an alias), `engineering`, `corporate`, `soft`. CSS blocks
   `html[data-look=…]` at the end of `styles.css` override tokens (`--font`, `--font-head`, `--font-num`, radii, colours).
   Organisation default `settings.look` (Admin › Settings); personal choice per device in `localStorage 'look'` (My account).
   `applyLook` / `lookPicker` in `core.js` (fonts for a look are loaded on demand from Google Fonts).
