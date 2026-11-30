@@ -267,7 +267,8 @@ async function renderDashboard() {
   if (!canSeeKpis()) { document.getElementById('dashCharts')?.remove(); return; }
   await dashboardSap(document.getElementById('dashSap'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
   await dashboardKpis(document.getElementById('dashKpis'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
-  await dashboardCharts(document.getElementById('dashCharts'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
+  // Action charts: the projects plus the JPH level (its own bar, last).
+  await dashboardCharts(document.getElementById('dashCharts'), [...(sel ? [sel] : projects.map((x) => x.id)), ...(globalProject() && sel !== globalProject().id ? [globalProject().id] : [])]).catch((e) => console.warn(e));
 }
 
 // ───────── My account ─────────
