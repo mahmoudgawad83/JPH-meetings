@@ -231,7 +231,8 @@ async function weekly() {
   // SAP PM: latest Performance / Quality per bloc, and the change over the week
   const blocsAll = must(await sb.from('blocs').select('*').eq('active', true).order('position'));
   const sapK = must(await sb.from('sap_kpis').select('*').eq('active', true));
-  const sapBlocs = blocsAll.filter((b) => b.sap_entity);
+  const pcode = (b) => projects.find((x) => x.id === b.project_id)?.code || '';
+  const sapBlocs = blocsAll.filter((b) => b.sap_entity).sort((a, b) => pcode(a).localeCompare(pcode(b)) || a.position - b.position || a.id - b.id);
   const sapV = sapK.length && sapBlocs.length ? must(await sb.from('sap_values').select('*').in('bloc_id', sapBlocs.map((b) => b.id)).gte('day', addDays(today, -15)).lte('day', today).limit(20000)) : [];
   const fig = (v) => (v === null ? '—' : `${v} %`);
   const sapRows = sapBlocs.map((b) => {
