@@ -6,7 +6,7 @@ import {
   render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, canSeeKpis, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
-import { importUsersDialog, exportUsers } from './users-import.js';
+import { importUsersDialog, exportUsers, welcomeDialog } from './users-import.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
@@ -444,6 +444,7 @@ async function adminUsers(pane) {
       ${(users || []).some((u) => !u.active) ? `<label class="check small"><input type="checkbox" id="showInactiveU" ${showInactiveUsers ? 'checked' : ''}><span>${esc(t('showInactive', { n: users.filter((u) => !u.active).length }))}</span></label>` : ''}
       <button class="btn" id="exportUsers">${icon('download')}${esc(t('impExport'))}</button>
       <button class="btn" id="importUsers">${icon('file')}${esc(t('impTitle'))}</button>
+      <button class="btn" id="welcomeUsers">${icon('mail')}${esc(t('welTitle'))}</button>
       <button class="btn primary" id="addUser">${icon('plus')}${esc(t('newUser'))}</button></div>
     <div class="user-list" id="userList"></div>`;
   render();
@@ -452,6 +453,7 @@ async function adminUsers(pane) {
   pane.querySelector('#addUser').onclick = () => userDialog(null, [], pane);
   pane.querySelector('#exportUsers').onclick = (e) => busy(e.currentTarget, exportUsers, t('preparing'));
   pane.querySelector('#importUsers').onclick = () => importUsersDialog(() => { clearMemberCache(); adminUsers(pane); });
+  pane.querySelector('#welcomeUsers').onclick = () => welcomeDialog(() => adminUsers(pane));
 }
 
 function userDialog(u, roles, pane) {

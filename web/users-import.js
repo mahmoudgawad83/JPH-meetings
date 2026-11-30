@@ -85,6 +85,11 @@ function parseUsers(wb, existing) {
   });
   if (!ws) return null;
   const byName = new Map(existing.map((u) => [u.username, u]));
+  // Review against the current accounts: same username, else same e-mail, else same full name (a second account is never
+  // created for someone who already has one under another username).
+  const byEmail = new Map(existing.filter((u) => u.email).map((u) => [u.email.toLowerCase(), u]));
+  const fullKey = (n) => norm(n).split(' ').filter(Boolean).sort().join(' ');
+  const byFull = new Map(existing.filter((u) => u.full_name).map((u) => [fullKey(u.full_name), u]));
   const taken = new Set(existing.map((u) => u.username));
   const rows = [];
   for (let r = header + 1; r <= ws.rowCount; r++) {
@@ -103,6 +108,10 @@ function parseUsers(wb, existing) {
       else rec.problems.push(t('impBadRole', { v: cellText(row.getCell(ci)), p: projects.find((x) => x.id === Number(pid))?.code }));
     }
     if (rec.email && !EMAIL_RE.test(rec.email)) rec.problems.push(t('badEmail'));
+    const known = (rec.email && byEmail.get(rec.email)) || (rec.full_name && byFull.get(fullKey(rec.full_name)));
+    if (known && (!rec.username || !byName.has(rec.username)) && known.username !== rec.username) {
+      rec.matched = rec.email && byEmail.get(rec.email) === known ? 'email' : 'name'; rec.fileUsername = rec.username; rec.username = known.username;
+    }
     if (!rec.username) { // derive one: e-mail before @, else first.last
       const base = (rec.email ? rec.email.split('@')[0] : norm(rec.full_name).split(' ').filter(Boolean).slice(0, 2).join('.')).replace(/[^a-z0-9._-]/g, '').slice(0, 26) || 'user';
       let u = base.length >= 3 ? base : `${base}.user`, n = 2;
@@ -111,6 +120,8 @@ function parseUsers(wb, existing) {
     }
     if (!/^[a-z0-9._-]{3,30}$/.test(rec.username)) rec.problems.push(t('BAD_USERNAME'));
     rec.existing = byName.get(rec.username) || null;
+    if (rec.existing && rec.email && rec.existing.email && rec.existing.email.toLowerCase() !== rec.email) rec.emailDiffers = rec.existing.email;
+    if (rec.existing && !rec.existing.email && rec.email) rec.emailNew = true;
     if (!rec.existing && !rec.full_name) rec.problems.push(t('impNoName'));
     if (rows.some((x) => x.username === rec.username)) rec.problems.push(t('impDuplicate'));
     taken.add(rec.username);
@@ -143,14 +154,17 @@ export function importUsersDialog(onDone) {
       box.innerHTML = `<div class="stack-sm">
         <p class="small">${esc(t('impFound', { n: rows.length, s: parsed.sheet }))} · <b>${n('create')}</b> ${esc(t('impToCreate'))} · <b>${n('update')}</b> ${esc(t('impToUpdate'))} · ${n('skip')} ${esc(t('impToSkip'))}${n('error') ? ` · <b style="color:var(--danger)">${n('error')} ${esc(t('impWithErrors'))}</b>` : ''}</p>
         ${parsed.projectCols ? '' : `<p class="small muted">${esc(t('impNoProjectCols'))}</p>`}
-        <label class="check"><input type="checkbox" name="welcome" checked><span>${esc(t('impWelcome'))}</span></label>
+        <label class="check"><input type="checkbox" name="welcome" ${f.elements.welcome?.checked ? 'checked' : ''}><span>${esc(t('impWelcome'))}</span></label>
+        <p class="small muted" style="margin:0">${esc(t('impWelcomeLater'))}</p>
         <label class="check"><input type="checkbox" name="update" ${f.elements.update?.checked ? 'checked' : ''}><span>${esc(t('impUpdate'))}</span></label>
         <div class="table-wrap" style="max-height:340px;overflow:auto"><table class="table"><thead><tr><th>#</th><th>${esc(t('username'))}</th><th>${esc(t('fullName'))}</th><th>${esc(t('email'))}</th><th>${esc(t('impRoles'))}</th><th>${esc(t('impAction'))}</th></tr></thead><tbody>
-        ${rows.map((r) => `<tr><td class="num small">${r.line}</td><td class="nowrap"><b>${esc(r.username)}</b>${r.derived ? ` <span class="small muted">(${esc(t('impDerived'))})</span>` : ''}</td><td>${esc(r.full_name || r.existing?.full_name || '')}</td><td class="small">${esc(r.email) || `<span class="muted">${esc(t('impNoEmail'))}</span>`}</td>
+        ${rows.map((r) => `<tr><td class="num small">${r.line}</td><td class="nowrap"><b>${esc(r.username)}</b>${r.derived ? ` <span class="small muted">(${esc(t('impDerived'))})</span>` : ''}</td><td>${esc(r.full_name || r.existing?.full_name || '')}</td><td class="small">${esc(r.email) || `<span class="muted">${esc(t('impNoEmail'))}</span>`}${r.emailDiffers ? `<span class="small" style="display:block;color:var(--late,#c2410c)">${esc(t('impEmailDiffers', { e: r.emailDiffers }))}</span>` : ''}</td>
           <td class="small">${r.isAdmin ? `<span class="badge admin">${esc(t('roleAdmin'))}</span> ` : ''}${esc(roleTxt(r))}</td>
-          <td>${r.action === 'error' ? `<span class="badge late">${esc(r.problems.join(' · '))}</span>` : `<span class="badge${r.action === 'skip' ? ' off' : r.action === 'create' ? ' st-done' : ' st-in_progress'}">${esc(t(`imp_${r.action}`))}</span>`}</td></tr>`).join('')}
+          <td>${r.action === 'error' ? `<span class="badge late">${esc(r.problems.join(' · '))}</span>` : `<span class="badge${r.action === 'skip' ? ' off' : r.action === 'create' ? ' st-done' : ' st-in_progress'}">${esc(t(`imp_${r.action}`))}</span>`}${r.matched ? `<span class="small muted" style="display:block">${esc(t(r.matched === 'email' ? 'impMatchedEmail' : 'impMatchedName', { u: r.username }))}</span>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>`;
       f.elements.update.onchange = draw;
+      const matchedN = rows.filter((r) => r.matched).length;
+      if (matchedN && !f.elements.update.checked) box.querySelector('.stack-sm > p.small').insertAdjacentHTML('afterend', `<p class="small" style="color:var(--late,#c2410c)">${esc(t('impMatchedHint', { n: matchedN }))}</p>`);
       go.disabled = !rows.some((r) => r.action === 'create' || r.action === 'update');
     };
     f.elements.file.onchange = () => busy(go, async () => {
@@ -225,4 +239,40 @@ function showResults(d, box, done) {
     saveBlob(new Blob([await wb.xlsx.writeBuffer()], { type: XLSX_TYPE }), `JPH_Meetings_logins_${fileStamp()}.xlsx`);
     toast(t('impSheetSaved'));
   }, t('preparing')));
+}
+
+// ───────── Welcome e-mails after review: people who have not signed in yet (temporary password unchanged) ─────────
+// Each ticked person gets a new temporary password by e-mail (the one from the import is replaced).
+export async function welcomeDialog(onDone) {
+  const users = (await q(sb.from('profiles').select('*').eq('active', true).eq('must_change_password', true).order('full_name'))).filter((u) => u.id !== state.profile.id);
+  const sent = await q(sb.from('email_requests').select('user_id, created_at').eq('kind', 'welcome'));
+  const lastSent = (uid) => sent.filter((x) => x.user_id === uid).map((x) => x.created_at).sort().pop();
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('welTitle'))}
+    <div class="info">${icon('info')}<p class="small">${esc(t('welHelp'))}</p></div>
+    ${users.length ? `<label class="check"><input type="checkbox" id="welAll"><span><b>${esc(t('welAll'))}</b></span></label>
+    <div class="table-wrap" style="max-height:380px;overflow:auto"><table class="table"><thead><tr><th></th><th>${esc(t('fullName'))}</th><th>${esc(t('username'))}</th><th>${esc(t('email'))}</th><th>${esc(t('welLast'))}</th></tr></thead><tbody>
+      ${users.map((u) => `<tr><td>${u.email ? `<input type="checkbox" name="wel" value="${u.id}" aria-label="${esc(u.full_name || u.username)}">` : ''}</td><td>${esc(u.full_name || '')}</td><td class="nowrap">${esc(u.username)}</td>
+        <td class="small">${u.email ? esc(u.email) : `<span class="muted">${esc(t('impNoEmail'))}</span>`}</td><td class="small nowrap">${lastSent(u.id) ? esc(new Date(lastSent(u.id)).toLocaleDateString()) : '—'}</td></tr>`).join('')}
+    </tbody></table></div>` : `<p class="muted">${esc(t('welNone'))}</p>`}
+    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" disabled>${esc(t('welSend', { n: 0 }))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form'), go = f.querySelector('[type=submit]');
+    const picked = () => [...f.querySelectorAll('[name=wel]:checked')].map((x) => x.value);
+    const sync = () => { const n = picked().length; go.disabled = !n; go.textContent = t('welSend', { n }); };
+    f.querySelectorAll('[name=wel]').forEach((c) => (c.onchange = sync));
+    d.querySelector('#welAll')?.addEventListener('change', (e) => { f.querySelectorAll('[name=wel]').forEach((c) => { c.checked = e.target.checked; }); sync(); });
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const ids = picked(); if (!ids.length) return;
+      busy(go, async () => {
+        let ok = 0; const bad = [];
+        for (const uid of ids) {
+          const pw = tempPassword();
+          const a = await sb.rpc('admin_set_password', { p_user: uid, p_password: pw });
+          const b = a.error ? a : await sb.rpc('admin_send_login', { p_user: uid, p_password: pw, p_kind: 'welcome' });
+          if (b.error) bad.push(`${users.find((u) => u.id === uid)?.username}: ${errText(b.error)}`); else ok++;
+        }
+        d.close(); toast(t('welDone', { n: ok }) + (bad.length ? ` · ${bad.join(' · ')}` : ''), bad.length > 0); onDone?.();
+      }, t('saving'));
+    };
+  }, 'wide');
 }

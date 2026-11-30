@@ -19,6 +19,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Design: UI UX Pro Max skill data → `design-system/MASTER.md`. LIGHT THEME ONLY, no dark colours.
 - Pushes go straight to `main` (GitHub Pages deploys from it)
 - Roles (Admin; per project Chair / Planner / Member) are a working proposal, to be reviewed later
+- People lists the user shares: prepare an import file and have it reviewed against the real accounts (import preview
+  matches username, e-mail, then full name); welcome e-mails are sent only after the user's review (never at import)
 
 ## Build notes
 - Usernames map to `<username>@jph-meetings.local` in Supabase Auth; users are created by the admin via
@@ -110,3 +112,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   at JPH level; a project's own row takes priority (`project_role`, `my_project_ids` in SQL; `myRole` in core.js;
   `projectMembers` includes JPH-role people). Shown as "All projects (JPH level)" in Admin › Users and as the JPH column in
   the users import / export.
+- Users import review: rows are matched to existing accounts by username, else e-mail, else full name (`rec.matched`,
+  shown in the preview; never a second account); "Send the welcome e-mail" is off by default. `welcomeDialog` (Admin › Users
+  › Send welcome e-mails) lists active people who have not signed in yet (`must_change_password`) and sends each ticked one a
+  new temporary password (`admin_set_password` + `admin_send_login`).
