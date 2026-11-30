@@ -120,3 +120,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   "Group the list" by group / project / none (`localStorage usersGroupBy`), Groups dialog (`groupsDialog`, suggested set), group
   ticks in the user dialog, `Groups` column in the users Excel (comma-separated; unknown names are created; "None" clears).
   `groupChips` / `bindGroupChips` in core.js add a whole group to attendee / owner checkboxes (series, meeting edit).
+- Action import (Build 19): `web/actions-import.js` (Actions › Import actions, for project managers / JPH). Columns recognised by
+  header synonyms (`COLS`, longest prefix wins); owners matched to accounts by sorted name tokens / username / e-mail, else
+  `owner_text` (shared owners "A / B" always text); "Stand By" in status or due → waiting; created_at = meeting date,
+  closed_at = closing date (trigger keeps an inserted closed_at); one history comment per action (source, MOM ref, meeting,
+  remarks). Duplicates (same description + raised date in the project) are skipped, so re-importing is safe.

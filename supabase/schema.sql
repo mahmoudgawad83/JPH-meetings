@@ -1463,6 +1463,41 @@ grant select, insert, update, delete on public.user_groups, public.user_group_me
 grant all on public.user_groups, public.user_group_members to service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 
+-- ───────────────────────── Build 19: action import (history) ─────────────────────────
+-- Imported actions keep their closing date (Actions › Import actions); everything else unchanged.
+create or replace function public.actions_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_code text; v_no int;
+begin
+  if tg_op = 'INSERT' then
+    update projects set next_action_no = next_action_no + 1 where id = new.project_id
+      returning code, next_action_no into v_code, v_no;
+    new.number := v_no;
+    new.ref := v_code || '-' || lpad(v_no::text, 4, '0');
+  else
+    new.id := old.id; new.project_id := old.project_id; new.number := old.number; new.ref := old.ref;
+    new.created_by := old.created_by; new.created_at := old.created_at;
+    if not public.can_manage(old.project_id) and auth.uid() is not null
+       and coalesce(current_setting('app.meeting_owner', true), '') <> '1' then
+      if old.owner_id is distinct from auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+      if (new.description, new.owner_id, new.owner_text, new.due_date, new.priority, new.type, new.equipment, new.bloc_ids)
+         is distinct from
+         (old.description, old.owner_id, old.owner_text, old.due_date, old.priority, old.type, old.equipment, old.bloc_ids) then
+        raise exception 'OWNER_STATUS_ONLY';
+      end if;
+    end if;
+  end if;
+  new.updated_at := now();
+  if new.status in ('done','cancelled') and tg_op = 'INSERT' then
+    new.closed_at := coalesce(new.closed_at, now());          -- imported history keeps its closing date
+  elsif new.status in ('done','cancelled') and old.status not in ('done','cancelled') then
+    new.closed_at := now();
+  elsif new.status in ('open','in_progress','waiting') then
+    new.closed_at := null; new.closed_meeting_id := null;
+  end if;
+  return new;
+end $$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

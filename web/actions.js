@@ -7,6 +7,7 @@ import {
   levelHtml, globalProject, isGlobal, blocsOf, blocChecks, readBlocs, blocName,
 } from './core.js';
 import { exportActions } from './exports.js';
+import { importActionsDialog } from './actions-import.js';
 import { live } from './core.js';
 
 const OPEN = ['open', 'in_progress', 'waiting'];
@@ -93,6 +94,7 @@ export async function renderActions(params) {
         <div class="seg view-seg" role="radiogroup" aria-label="${esc(t('viewLabel'))}">${[['list', 'actions', t('viewList')], ['board', 'board', t('viewBoard')], ['due', 'calendar', t('viewDue')]].map(([k, ic, l]) => `<label><input type="radio" name="view" value="${k}" ${view === k ? 'checked' : ''}><span>${icon(ic)}${esc(l)}</span></label>`).join('')}</div>
         <div style="position:relative"><button class="btn" type="button" id="exportBtn" aria-haspopup="true" aria-expanded="false">${icon('download')}${esc(t('export'))}</button>
           <div class="menu" id="exportMenu" hidden>${[['xlsx', 'Excel (.xlsx)'], ['csv', 'CSV'], ['pdf', 'PDF'], ['docx', 'Word (.docx)']].map(([k, l]) => `<button class="btn ghost" type="button" data-fmt="${k}">${icon('file')}${esc(l)}</button>`).join('')}</div></div>
+        ${canCreate ? `<button class="btn" type="button" id="importActions">${icon('file')}${esc(t('actImpTitle'))}</button>` : ''}
         ${canCreate ? `<button class="btn primary" type="button" id="newAction">${icon('plus')}${esc(t('newAction'))}</button>` : ''}
       </div></div>
     <button class="btn phone-only-flex filter-toggle" type="button" id="toggleF" aria-expanded="false" aria-controls="filters">${icon('filter')}${esc(t('filtersOn'))}<span class="badge" id="fCount" hidden></span></button>
@@ -156,6 +158,7 @@ export async function renderActions(params) {
     if (on) f.overdue = '1'; else delete f.overdue; load();
   };
   document.getElementById('clearF').onclick = () => { history.replaceState(null, '', '#/actions'); renderActions(new URLSearchParams()); };
+  document.getElementById('importActions')?.addEventListener('click', () => importActionsDialog(load));
   document.getElementById('newAction')?.addEventListener('click', () => actionDialog({ projectId: f.project ? Number(f.project) : undefined, onSaved: load }));
   const eb = document.getElementById('exportBtn'), em = document.getElementById('exportMenu');
   eb.onclick = (e) => { e.stopPropagation(); em.hidden = !em.hidden; eb.setAttribute('aria-expanded', String(!em.hidden)); if (!em.hidden) document.addEventListener('click', () => { em.hidden = true; eb.setAttribute('aria-expanded', 'false'); }, { once: true }); };
