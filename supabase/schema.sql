@@ -1413,6 +1413,28 @@ alter table public.meeting_series add column if not exists show_sap boolean not 
 alter table public.meetings add column if not exists kpi_ids uuid[];
 alter table public.meetings add column if not exists show_sap boolean not null default true;
 
+-- ───────────────────────── Build 17: JPH role = the same role in every project ─────────────────────────
+-- A membership of the JPH project (Admin › Users › "JPH (all projects)") gives that role in every project, present and
+-- future, and the JPH level. A role set for a specific project takes priority there.
+create or replace function public.my_project_ids() returns setof int
+language sql stable security definer set search_path = public as $$
+  select project_id from project_members where user_id = auth.uid()
+  union
+  select id from projects where public.is_admin()
+  union
+  select id from projects where is_global and auth.uid() is not null
+  union
+  select p.id from projects p where exists (select 1 from project_members pm join projects g on g.id = pm.project_id and g.is_global
+                                            where pm.user_id = auth.uid());
+$$;
+create or replace function public.project_role(p_project int) returns text
+language sql stable security definer set search_path = public as $$
+  select case when public.is_admin() then 'admin'
+              else coalesce((select role from project_members where project_id = p_project and user_id = auth.uid()),
+                            (select pm.role from project_members pm join projects g on g.id = pm.project_id and g.is_global
+                              where pm.user_id = auth.uid() limit 1)) end;
+$$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

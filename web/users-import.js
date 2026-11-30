@@ -25,7 +25,8 @@ const COLS = {
 };
 const ROLE = { chair: 'chair', animateur: 'chair', president: 'chair', planner: 'planner', planificateur: 'planner', member: 'member', membre: 'member' };
 const NONE = ['none', 'aucun', 'no', 'non', '-', '—', 'x'];
-const projectsForRoles = () => state.projects.filter((p) => !p.is_global).sort((a, b) => a.code.localeCompare(b.code));
+// Project columns, then JPH (a JPH role = the same role in every project).
+const projectsForRoles = () => state.projects.slice().sort((a, b) => Number(a.is_global) - Number(b.is_global) || a.code.localeCompare(b.code));
 export function tempPassword() {
   const L = 'abcdefghijkmnpqrstuvwxyz', r = crypto.getRandomValues(new Uint32Array(8));
   return `Jph-${[...r.slice(0, 4)].map((x) => L[x % L.length]).join('')}-${[...r.slice(4)].map((x) => x % 10).join('')}`;

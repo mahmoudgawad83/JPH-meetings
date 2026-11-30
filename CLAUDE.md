@@ -106,3 +106,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - KPIs per meeting: `kpi_ids` (null = all daily KPIs) + `show_sap` on `meeting_series` and `meetings` (`kpiPicker` /
   `readKpiPick` in meetings.js; filtered in run mode, `loadMeeting` and `jobs/lib/data.mjs`). With KPIs the agenda starts
   1. HSE & Safety moment (the series' own safety line if any), 2. KPIs of the day, 3. follow-up, then the template.
+- JPH role: a `project_members` row on the JPH (`is_global`) project = that role in every project (present and future) and
+  at JPH level; a project's own row takes priority (`project_role`, `my_project_ids` in SQL; `myRole` in core.js;
+  `projectMembers` includes JPH-role people). Shown as "All projects (JPH level)" in Admin › Users and as the JPH column in
+  the users import / export.

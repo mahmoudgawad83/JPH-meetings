@@ -478,8 +478,8 @@ function userDialog(u, roles, pane) {
     <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="can_see_kpis" ${u?.can_see_kpis ? 'checked' : ''}><span>${esc(t('canSeeKpis'))}</span></label>
     <p class="small muted">${esc(t('canSeeKpisHint'))}</p>
     <fieldset style="margin-top:var(--s5)"><legend>${esc(t('projectMembership'))}</legend>
-      <p class="small muted" style="margin-bottom:var(--s3)">${esc(t('roleHelp'))}</p>
-      <div class="member-grid">${state.projects.filter((p) => !p.is_global).map((p) => `<div class="row"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.name)}</span></span>
+      <p class="small muted" style="margin-bottom:var(--s3)">${esc(t('roleHelp'))} ${esc(t('jphRoleHint'))}</p>
+      <div class="member-grid">${[...state.projects.filter((p) => !p.is_global), ...state.projects.filter((p) => p.is_global)].map((p) => `<div class="row${p.is_global ? ' jph-role' : ''}"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.is_global ? t('jphAllProjects') : p.name)}</span></span>
         <label class="sr" for="pr-${p.id}">${esc(t('role'))} ${esc(p.code)}</label><select class="input" id="pr-${p.id}" data-project="${p.id}">${opts(p.id)}</select></div>`).join('') || `<p class="muted small">${esc(t('noResults'))}</p>`}</div>
     </fieldset>
     <div class="dialog-foot">${u && !self ? `<button class="btn danger" type="button" id="delUser" style="margin-inline-end:auto">${icon('trash')}${esc(t('delete'))}</button>` : ''}<button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {

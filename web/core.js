@@ -146,7 +146,9 @@ export function validate(form, rules) {
 export const isAdmin = () => state.profile?.role === 'admin';
 // KPI page and dashboard KPI sections: administrators and people ticked in Admin › Users (KPIs stay visible in meetings).
 export const canSeeKpis = () => isAdmin() || Boolean(state.profile?.can_see_kpis);
-export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role || null);
+// Role in a project: its own membership, else the JPH role (a JPH membership = the same role in every project).
+export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role
+  || state.memberships.find((m) => state.projects.find((p) => p.id === m.project_id)?.is_global)?.role || null);
 export const canManage = (projectId) => ['admin', 'chair', 'planner'].includes(myRole(projectId));
 export const activeProjects = () => state.projects.filter((p) => p.active && !p.is_global);
 // The JPH-level "project": actions for all projects and blocs (numbered JPH-0001…).
@@ -175,7 +177,7 @@ export const managedProjects = () => activeProjects().filter((p) => canManage(p.
 // Projects a meeting / series can be organised for: the managed projects, plus the JPH level (administrators).
 // New meetings and series: chairs and administrators (JPH level: administrators).
 export const canCreateMeeting = (projectId) => isAdmin() || myRole(projectId) === 'chair';
-export const meetingProjects = () => [...activeProjects().filter((p) => canCreateMeeting(p.id)), ...(globalProject() && isAdmin() ? [globalProject()] : [])];
+export const meetingProjects = () => [...activeProjects().filter((p) => canCreateMeeting(p.id)), ...(globalProject() && canCreateMeeting(globalProject().id) ? [globalProject()] : [])];
 // Meeting owners edit, invite, start, run and close it; owners and the project's chairs take notes, decisions and actions.
 export const isMeetingOwner = (m) => isAdmin() || (m?.owner_ids || []).includes(state.profile?.id) || m?.chair_id === state.profile?.id;
 export const canNoteMeeting = (m) => isMeetingOwner(m) || myRole(m?.project_id) === 'chair';
@@ -198,8 +200,12 @@ export async function projectMembers(projectId, refresh = false) {
       .sort((a, b) => (a.full_name || a.username || '').localeCompare(b.full_name || b.username || ''));
     return memberCache[projectId];
   }
-  const rows = await q(sb.from('project_members').select('user_id, role').eq('project_id', projectId));
-  memberCache[projectId] = rows.map((r) => ({ ...r, ...(state.people[r.user_id] || {}), id: r.user_id }))
+  // Members of the project plus people with a JPH role (they belong to every project).
+  const G = globalProject();
+  const rows = await q(sb.from('project_members').select('user_id, role, project_id').in('project_id', [projectId, ...(G ? [G.id] : [])]));
+  const own = rows.filter((r) => r.project_id === projectId);
+  const all = [...own, ...rows.filter((r) => r.project_id !== projectId && !own.some((o) => o.user_id === r.user_id))];
+  memberCache[projectId] = all.map((r) => ({ ...r, ...(state.people[r.user_id] || {}), id: r.user_id }))
     .filter((p) => p.active !== false).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
   return memberCache[projectId];
 }

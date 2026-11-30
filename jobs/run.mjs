@@ -159,7 +159,7 @@ async function accountEmail(req) {
   } else {
     const mem = must(await sb.from('project_members').select('project_id, role').eq('user_id', u.id));
     const prj = mem.length ? must(await sb.from('projects').select('id, code, name, active, is_global').in('id', mem.map((m) => m.project_id))) : [];
-    const roles = mem.map((m) => ({ role: m.role, projects: prj.find((x) => x.id === m.project_id) })).filter((r) => r.projects?.active && !r.projects.is_global);
+    const roles = mem.map((m) => ({ role: m.role, projects: prj.find((x) => x.id === m.project_id) })).filter((r) => r.projects?.active);
     const roleName = { chair: tl('roleChair'), planner: tl('rolePlanner'), member: tl('roleMember') };
     subject = tl(req.kind === 'welcome' ? 'mailWelcomeSubject' : 'mailTempSubject'); title = tl(req.kind === 'welcome' ? 'mailWelcomeTitle' : 'mailTempTitle');
     body = [p(esc(tl('mailHello', { n: first }))), p(esc(tl(req.kind === 'welcome' ? 'mailWelcomeIntro' : 'mailTempIntro'))),
@@ -167,7 +167,7 @@ async function accountEmail(req) {
         [`<b>${esc(tl('mailTempPassword'))}</b>`, `<span style="font-family:Consolas,monospace;font-size:15px">${esc(secretRow.secret)}</span>`]], ['40%']),
       p(esc(tl('mailMustChange')), true),
       req.kind === 'welcome' && u.role === 'admin' ? p(esc(tl('mailYouAreAdmin'))) : '',
-      req.kind === 'welcome' && roles.length ? h2(tl('mailYourProjects')) + list(roles.map((r) => `<b>${esc(r.projects.code)}</b> · ${esc(r.projects.name)} — ${esc(roleName[r.role] || r.role)}`)) : '',
+      req.kind === 'welcome' && roles.length ? h2(tl('mailYourProjects')) + list(roles.map((r) => `<b>${esc(r.projects.code)}</b> · ${esc(r.projects.is_global ? tl('jphAllProjects') : r.projects.name)} — ${esc(roleName[r.role] || r.role)}`)) : '',
       button(`${APP}`, tl('mailOpenApp')),
       req.kind === 'welcome' ? p(esc(tl('mailInstallHint')), true) : ''].join('');
   }
