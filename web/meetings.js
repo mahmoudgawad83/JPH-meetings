@@ -40,7 +40,8 @@ function readKpiPick(box) {
   const sap = box.querySelector('[name=show_sap]');
   return { kpi_ids: on.length === all.length ? null : on, show_sap: sap ? sap.checked : true };
 }
-const isSafetyLine = (title) => /\b(hse|safety|s[ée]curit[ée])\b/i.test(title || '');
+// Letters-aware word match (\b does not treat é as a letter, so "Moment sécurité" was missed).
+const isSafetyLine = (title) => /(^|[^\p{L}])(hse|safety|s[ée]curit[ée])(?![\p{L}])/iu.test(title || '');
 
 // ───────── Meetings list ─────────
 export async function renderMeetings(params) {
