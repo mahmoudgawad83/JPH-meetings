@@ -36,7 +36,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
-body { font: 400 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; min-height: 100dvh; }
+body { font: 400 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; min-height: var(--full-h, 100dvh); }
 h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 600; font-family: var(--font-head); }
 h1 { font-size: 22px; } h2 { font-size: 18px; } h3 { font-size: 16px; }
 p { margin: 0; }
@@ -107,7 +107,7 @@ legend { font-weight: 600; font-size: 14px; margin-bottom: var(--s2); padding: 0
 .badge.late { background: var(--st-late-bg); color: var(--st-late-fg); }
 
 /* ─── App shell ─── */
-.shell { min-height: 100dvh; }
+.shell { min-height: var(--full-h, 100dvh); }
 .sidebar { display: none; }
 .topbar {
   position: sticky; top: 0; z-index: 100; display: flex; align-items: center; gap: var(--s2);
@@ -140,7 +140,7 @@ legend { font-weight: 600; font-size: 14px; margin-bottom: var(--s2); padding: 0
 /* Sidebar (desktop) */
 @media (min-width: 1024px) {
   .shell { display: grid; grid-template-columns: var(--side-w) 1fr; }
-  .sidebar { display: flex; flex-direction: column; position: sticky; top: 0; height: 100dvh; background: var(--surface); border-inline-end: 1px solid var(--border); padding: var(--s4) var(--s3); }
+  .sidebar { display: flex; flex-direction: column; position: sticky; top: 0; height: var(--full-h, 100dvh); background: var(--surface); border-inline-end: 1px solid var(--border); padding: var(--s4) var(--s3); }
   .sidebar .brand { padding: var(--s2) var(--s2) var(--s5); }
   .side-link { display: flex; align-items: center; gap: var(--s3); min-height: 44px; padding: 0 var(--s3); border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; font-weight: 600; transition: background var(--ease); }
   .side-link:hover { background: var(--muted); }
@@ -194,7 +194,7 @@ legend { font-weight: 600; font-size: 14px; margin-bottom: var(--s2); padding: 0
 .info .icon { color: var(--primary); }
 
 /* Login */
-.login { min-height: 100dvh; display: grid; place-items: center; padding: var(--s4); }
+.login { min-height: var(--full-h, 100dvh); display: grid; place-items: center; padding: var(--s4); }
 .login .card { width: 100%; max-width: 420px; padding: var(--s5); }
 .login-brand { display: grid; justify-items: center; gap: var(--s2); text-align: center; padding-bottom: var(--s4); border-bottom: 1px solid var(--border); }
 .login-brand img { width: 170px; height: auto; }
@@ -211,7 +211,7 @@ legend { font-weight: 600; font-size: 14px; margin-bottom: var(--s2); padding: 0
 .user-list { display: grid; gap: var(--s3); }
 .user-row { display: flex; align-items: center; gap: var(--s3); width: 100%; text-align: start; padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
 .user-row:hover { background: var(--muted); }
-.dialog { border: 0; padding: 0; border-radius: var(--r-lg); box-shadow: 0 10px 40px rgba(15,23,42,.18); width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); background: var(--surface); color: var(--text); }
+.dialog { border: 0; padding: 0; border-radius: var(--r-lg); box-shadow: 0 10px 40px rgba(15,23,42,.18); width: min(640px, calc(100vw - 32px)); max-height: calc(var(--full-h, 100dvh) - 32px); background: var(--surface); color: var(--text); }
 .dialog::backdrop { background: rgba(15,23,42,.25); }
 .dialog form { padding: var(--s5); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s4); }
@@ -333,7 +333,7 @@ a.kpi:hover { border-color: var(--primary); background: #FCFDFF; }
 
 /* ───────── Meeting mode: projector scale (design-system §7) ───────── */
 body.run-mode { background: var(--bg); }
-.run { min-height: 100dvh; display: flex; flex-direction: column; font-size: 20px; }
+.run { min-height: var(--full-h, 100dvh); display: flex; flex-direction: column; font-size: 20px; }
 .run-top { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s5); background: var(--surface); border-bottom: 1px solid var(--border); font-size: 16px; }
 .run-title { font-size: 22px; color: var(--primary-press); display: block; line-height: 1.2; }
 .run-meta { color: var(--text-2); font-size: 14px; }

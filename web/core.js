@@ -202,8 +202,16 @@ const SIZES = { compact: 0.9, normal: 1, large: 1.15 };
 export function displaySize() { try { return SIZES[localStorage.getItem('size')] ? localStorage.getItem('size') : 'normal'; } catch { return 'normal'; } }
 export function applySize(v = displaySize()) {
   document.documentElement.style.zoom = SIZES[v] === 1 ? '' : String(SIZES[v]);
+  fitHeight();
   document.documentElement.dataset.size = v;
 }
+// Full-height parts (menu, login, meeting mode) use --full-h: the window height in page pixels at this zoom,
+// measured in pixels because browsers disagree on how vh units behave under zoom.
+function fitHeight() {
+  const z = Number(document.documentElement.style.zoom) || 1;
+  document.documentElement.style.setProperty('--full-h', `${Math.round(window.innerHeight / z)}px`);
+}
+window.addEventListener('resize', fitHeight);
 export function setSize(v) { try { localStorage.setItem('size', v); } catch { /* ignore */ } applySize(v); window.dispatchEvent(new Event('resize')); }
 export const sizeRow = () => `<div class="lang-row size-row" role="group" aria-label="${esc(t('displaySize'))}">${Object.keys(SIZES).map((k) => `<button class="btn ghost" type="button" data-size="${k}" aria-pressed="${k === displaySize()}" title="${esc(t(`size_${k}`))}"><span class="sz sz-${k}" aria-hidden="true">A</span><span class="sr">${esc(t(`size_${k}`))}</span></button>`).join('')}</div>`;
 applySize();
