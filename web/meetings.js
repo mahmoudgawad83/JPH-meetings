@@ -2,7 +2,7 @@
 import { t, getLang, LANGS, LANG_NAMES } from './i18n.js';
 import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
-  canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers, EMAIL_RE,
+  canManage, isAdmin, activeProjects, managedProjects, meetingProjects, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
   fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
   blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml,
 } from './core.js';
@@ -16,15 +16,20 @@ const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
 const mtgBadge = (m) => `<span class="badge mtg-${m.status}">${icon(MTG_ICON[m.status])}${esc(t(`mtg_${m.status}`))}</span>`;
 const RECUR = ['daily', 'weekly', 'adhoc'];
 // Blocs a meeting covers: the ones it was given, or every bloc of its project.
-export const meetingBlocs = (m) => (m.bloc_ids?.length ? m.bloc_ids : blocsOf(m.project_id).map((b) => b.id));
-const blocLabel = (m) => (m.bloc_ids?.length && blocsOf(m.project_id, true).length > 1 ? blocNames(m.bloc_ids) : '');
+// JPH-level meetings: only the ticked blocs (none = JPH-level actions only).
+export const meetingBlocs = (m) => (m.bloc_ids?.length || isGlobal(m.project_id) ? m.bloc_ids || [] : blocsOf(m.project_id).map((b) => b.id));
+const blocLabel = (m) => (m.bloc_ids?.length && (isGlobal(m.project_id) || blocsOf(m.project_id, true).length > 1) ? blocNames(m.bloc_ids) : '');
+// Bloc choice in the meeting / series dialogs; a JPH-level meeting needs none.
+const blocBox = (pid, selected) => (isGlobal(pid) ? jphBlocChecks(selected) : blocChecks(pid, selected));
+const blocsMissing = (pid, f) => !isGlobal(pid) && !readBlocs(f).length;
+const projectsForList = () => [...activeProjects(), ...(globalProject() ? [globalProject()] : [])];
 
 // ───────── Meetings list ─────────
 export async function renderMeetings(params) {
   const tab = params.get('tab') === 'past' ? 'past' : 'upcoming';
-  const projects = activeProjects();
+  const projects = projectsForList();
   const pf = Number(params.get('project')) || null;
-  const canCreate = managedProjects().length > 0;
+  const canCreate = meetingProjects().length > 0;
   render('meetings', `<div class="page-head"><div><h1>${esc(t('meetings'))}</h1></div>
       <div class="row wrap">
         <a class="btn" href="#/meetings/series">${icon('series')}${esc(t('series'))}</a>
@@ -32,7 +37,7 @@ export async function renderMeetings(params) {
       </div></div>
     <div class="row wrap" style="justify-content:space-between;align-items:flex-end;margin-bottom:var(--s4)">
       <nav class="tabs" style="margin:0;border:0">${['upcoming', 'past'].map((k) => `<a href="#/meetings?tab=${k}${pf ? `&project=${pf}` : ''}"${k === tab ? ' aria-current="page"' : ''}>${esc(t(k === 'upcoming' ? 'upcomingTab' : 'pastTab'))}</a>`).join('')}</nav>
-      ${projects.length > 1 ? `<label class="field" style="min-width:200px"><span class="sr">${esc(t('project'))}</span><select class="input" id="mp"><option value="">${esc(t('allProjects'))}</option>${projects.map((p) => `<option value="${p.id}" ${p.id === pf ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+      ${projects.length > 1 ? `<label class="field" style="min-width:200px"><span class="sr">${esc(t('project'))}</span><select class="input" id="mp"><option value="">${esc(t('allProjects'))}</option>${projects.map((p) => `<option value="${p.id}" ${p.id === pf ? 'selected' : ''}>${esc(projectLabel(p))}</option>`).join('')}</select></label>` : ''}
     </div>
     <div id="mlist" class="stack-sm"><p class="muted">…</p></div>`);
   document.getElementById('mp')?.addEventListener('change', (e) => { location.hash = `#/meetings?tab=${tab}${e.target.value ? `&project=${e.target.value}` : ''}`; });
@@ -85,7 +90,7 @@ async function createMeeting({ project_id, series, title, starts_at, location, c
 const guestsToText = (list) => (list || []).map((g) => [g.name, g.company, g.email, g.phone].map((x) => x || '').join('; ').replace(/(; )+$/, '')).join('\n');
 const textToGuests = (txt) => txt.split('\n').map((l) => l.split(';').map((x) => x.trim())).filter((x) => x[0]).map(([name, company = '', email = '', phone = '']) => ({ name, company, email, phone }));
 async function newMeetingDialog(projectId) {
-  const projects = managedProjects();
+  const projects = meetingProjects();
   if (!projects.length) return;
   let pid = projects.some((p) => p.id === projectId) ? projectId : projects[0].id;
   const allSeries = await q(sb.from('meeting_series').select('*').eq('active', true).in('project_id', projects.map((p) => p.id)).order('name'));
@@ -95,10 +100,10 @@ async function newMeetingDialog(projectId) {
   if (!members.some((m) => m.id === state.profile.id)) members = [{ id: state.profile.id, full_name: state.profile.full_name }, ...members];
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('newMeeting'))}
     <div class="form-grid two">
-      <label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(projectLabel(p))}</option>`).join('')}</select></label>
       <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id">${seriesOpts()}</select><span class="hint">${esc(t('seriesHint'))}</span></label>
     </div>
-    <div id="blocBox">${blocChecks(pid, blocsOf(pid).map((b) => b.id))}</div>
+    <div id="blocBox">${blocBox(pid, blocsOf(pid).map((b) => b.id))}</div>
     <label class="field"><span class="lbl">${esc(t('title'))}</span><input class="input" name="title"></label>
     <div class="form-grid three">
       <label class="field"><span class="lbl">${esc(t('dateTime'))}</span><input class="input" type="datetime-local" name="starts_at" value="${today()}T08:30"></label>
@@ -115,23 +120,25 @@ async function newMeetingDialog(projectId) {
         el.title.value = s.name; el.location.value = s.default_location || el.location.value; el.objective.value = s.default_objective || '';
         el.starts_at.value = `${el.starts_at.value.slice(0, 10)}T${s.default_time || '08:30'}`;
         d.querySelector('#tplInfo').textContent = t('tplInfo', { n: (s.agenda_template || []).length, a: (s.default_attendees || []).length + (s.default_guests || []).length });
-        if (s.bloc_ids?.length) d.querySelector('#blocBox').innerHTML = blocChecks(pid, s.bloc_ids);
+        if (s.bloc_ids?.length) d.querySelector('#blocBox').innerHTML = blocBox(pid, s.bloc_ids);
       } else d.querySelector('#tplInfo').textContent = '';
     };
     el.series_id.onchange = applySeries;
     el.project_id.onchange = async () => {
       pid = Number(el.project_id.value); el.series_id.innerHTML = seriesOpts();
-      d.querySelector('#blocBox').innerHTML = blocChecks(pid, blocsOf(pid).map((b) => b.id));
+      d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id));
       members = await projectMembers(pid);
       if (!members.some((m) => m.id === state.profile.id)) members = [{ id: state.profile.id, full_name: state.profile.full_name }, ...members];
-      el.chair_id.innerHTML = chairOpts(members); applySeries();
+      el.chair_id.innerHTML = chairOpts(members);
+      const first = allSeries.find((x) => x.project_id === pid); if (first) el.series_id.value = String(first.id);
+      applySeries();
     };
     if (allSeries.some((s) => s.project_id === pid)) { el.series_id.value = String(allSeries.find((s) => s.project_id === pid).id); applySeries(); }
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
       const blocIds = readBlocs(f);
-      if (!blocIds.length) return toast(t('BLOC_REQUIRED'), true);
+      if (blocsMissing(pid, f)) return toast(t('BLOC_REQUIRED'), true);
       busy(f.querySelector('[type=submit]'), async () => {
         const s = allSeries.find((x) => x.id === Number(el.series_id.value));
         const m = await createMeeting({
@@ -146,14 +153,14 @@ async function newMeetingDialog(projectId) {
 
 // ───────── Series ─────────
 export async function renderSeries() {
-  const projects = activeProjects();
+  const projects = projectsForList();
   const rows = projects.length ? await q(sb.from('meeting_series').select('*').in('project_id', projects.map((p) => p.id)).order('name')) : [];
-  const canCreate = managedProjects().length > 0;
+  const canCreate = meetingProjects().length > 0;
   render('meetings', `<div class="page-head"><div><a class="small back-link" href="#/meetings">${icon('back')}${esc(t('meetings'))}</a><h1>${esc(t('series'))}</h1><p class="muted small">${esc(t('seriesIntro'))}</p></div>
       ${canCreate ? `<button class="btn primary" type="button" id="newSeries">${icon('plus')}${esc(t('newSeries'))}</button>` : ''}</div>
     ${rows.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('name'))}</th><th>${esc(t('project'))}</th><th>${esc(t('recurrence'))}</th><th>${esc(t('agenda'))}</th><th>${esc(t('attendees'))}</th><th><span class="sr">${esc(t('edit'))}</span></th></tr></thead><tbody>
       ${rows.map((s) => `<tr><td><strong>${esc(s.name)}</strong>${s.active ? '' : ` <span class="badge off">${esc(t('inactive'))}</span>`}<div class="small muted">${esc(s.default_location || '')}</div></td>
-        <td>${esc(projectById(s.project_id)?.code || '')}${s.bloc_ids?.length && blocsOf(s.project_id, true).length > 1 ? `<div class="small muted">${esc(blocNames(s.bloc_ids))}</div>` : ''}</td><td class="nowrap">${esc(t(`rec_${s.recurrence}`))} · <span class="num">${esc(s.default_time)}</span></td>
+        <td>${isGlobal(s.project_id) ? levelHtml({ project_id: s.project_id }) : esc(projectById(s.project_id)?.code || '')}${s.bloc_ids?.length && (isGlobal(s.project_id) || blocsOf(s.project_id, true).length > 1) ? `<div class="small muted">${esc(blocNames(s.bloc_ids))}</div>` : ''}</td><td class="nowrap">${esc(t(`rec_${s.recurrence}`))} · <span class="num">${esc(s.default_time)}</span></td>
         <td class="small">${(s.agenda_template || []).length}</td><td class="small">${(s.default_attendees || []).length}</td>
         <td style="text-align:end">${canManage(s.project_id) ? `<button class="btn sm" type="button" data-edit="${s.id}">${esc(t('edit'))}</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : `<div class="card empty">${icon('series')}<p>${esc(t('noSeriesYet'))}</p></div>`}`);
@@ -162,7 +169,7 @@ export async function renderSeries() {
 }
 
 async function seriesDialog(s) {
-  const projects = s ? [projectById(s.project_id)] : managedProjects();
+  const projects = s ? [projectById(s.project_id)] : meetingProjects();
   let pid = s?.project_id || projects[0].id;
   let members = await projectMembers(pid);
   const tplText = (s?.agenda_template || []).map((i) => `${i.title}${i.duration_min ? ` | ${i.duration_min}` : ''}`).join('\n');
@@ -171,9 +178,9 @@ async function seriesDialog(s) {
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(s ? s.name : t('newSeries'))}
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" name="name" value="${esc(s?.name || '')}" placeholder="${esc(t('seriesNameHint'))}"></label>
-      <label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id" ${s ? 'disabled' : ''}>${projects.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id" ${s ? 'disabled' : ''}>${projects.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(projectLabel(p))}</option>`).join('')}</select></label>
     </div>
-    <div id="blocBox">${blocChecks(pid, s?.bloc_ids?.length ? s.bloc_ids : blocsOf(pid).map((b) => b.id))}</div>
+    <div id="blocBox">${blocBox(pid, s?.bloc_ids?.length || isGlobal(pid) ? s?.bloc_ids || [] : blocsOf(pid).map((b) => b.id))}</div>
     <div class="form-grid three">
       <label class="field"><span class="lbl">${esc(t('recurrence'))}</span><select class="input" name="recurrence">${RECUR.map((r) => `<option value="${r}" ${(s?.recurrence || 'daily') === r ? 'selected' : ''}>${esc(t(`rec_${r}`))}</option>`).join('')}</select></label>
       <label class="field"><span class="lbl">${esc(t('defaultTime'))}</span><input class="input" type="time" name="default_time" value="${esc(s?.default_time || '08:30')}"></label>
@@ -189,12 +196,12 @@ async function seriesDialog(s) {
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#blocBox').innerHTML = blocChecks(pid, blocsOf(pid).map((b) => b.id)); };
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
     const emails = () => el.ext.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!validate(f, { name: (v) => (v ? '' : t('required')), ext: () => (emails().every((x) => EMAIL_RE.test(x)) ? '' : t('badEmail')) })) return;
-      if (!readBlocs(f).length) return toast(t('BLOC_REQUIRED'), true);
+      if (blocsMissing(pid, f)) return toast(t('BLOC_REQUIRED'), true);
       busy(f.querySelector('[type=submit]'), async () => {
         const tpl = el.tpl.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
           const [title, mins] = l.split('|').map((x) => x.trim());
@@ -242,12 +249,14 @@ async function loadMeeting(id) {
 // Only the meeting's blocs, plus the JPH-level actions (they are followed up in every meeting).
 async function loadFollowup(m) {
   const blocs = m.bloc_ids?.length ? m.bloc_ids : null;
-  let own = sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress', 'waiting'])
-    .or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  const jphMeeting = isGlobal(m.project_id);
+  // A JPH-level meeting follows up the JPH-level actions plus the open actions of the ticked blocs (any project).
+  let own = sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  own = jphMeeting ? own.eq('is_global', false) : own.eq('project_id', m.project_id);
   if (blocs) own = own.overlaps('bloc_ids', blocs);
   const G = globalProject();
   const [open, jph, closedHere] = await Promise.all([
-    q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
+    jphMeeting && !blocs ? [] : q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
     G ? q(sb.from('actions_view').select('*').eq('project_id', G.id).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`)) : [],
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);
@@ -462,7 +471,7 @@ function editMeetingDialog(m, members, onSaved) {
       <label class="field"><span class="lbl">${esc(t('location'))}</span><input class="input" name="location" value="${esc(m.location)}"></label>
       <label class="field"><span class="lbl">${esc(t('chair'))}</span><select class="input" name="chair_id">${members.map((p) => `<option value="${p.id}" ${p.id === m.chair_id ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}${members.some((p) => p.id === m.chair_id) || !m.chair_id ? '' : `<option value="${m.chair_id}" selected>${esc(personName(m.chair_id))}</option>`}</select></label>
     </div>
-    <div>${blocChecks(m.project_id, meetingBlocs(m))}</div>
+    <div>${blocBox(m.project_id, meetingBlocs(m))}</div>
     <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
     <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
@@ -470,7 +479,7 @@ function editMeetingDialog(m, members, onSaved) {
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
-      if (!readBlocs(f).length) return toast(t('BLOC_REQUIRED'), true);
+      if (blocsMissing(m.project_id, f)) return toast(t('BLOC_REQUIRED'), true);
       busy(f.querySelector('[type=submit]'), async () => {
         await q(sb.from('meetings').update({ bloc_ids: readBlocs(f), title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value, prepared_by: el.prepared_by.value || null, objective: el.objective.value.trim() }).eq('id', m.id).select('id'));
         d.close(); toast(t('saved')); onSaved();

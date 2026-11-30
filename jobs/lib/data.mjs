@@ -16,13 +16,16 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
     m.series_id ? sb.from('meeting_series').select('*').eq('id', m.series_id).maybeSingle().then(must) : Promise.resolve(null),
   ]);
   // Blocs of the meeting (empty = every bloc of the project); JPH-level actions are followed up everywhere.
-  const allBlocs = must(await sb.from('blocs').select('*').eq('project_id', m.project_id).order('position').order('id'));
+  // A JPH-level meeting: JPH-level actions plus the open actions of the ticked blocs of any project (none ticked = JPH only).
+  const jphMeeting = Boolean(project.is_global);
+  const allBlocs = jphMeeting ? [] : must(await sb.from('blocs').select('*').eq('project_id', m.project_id).order('position').order('id'));
   const blocs = m.bloc_ids?.length ? allBlocs.filter((b) => m.bloc_ids.includes(b.id)) : allBlocs.filter((b) => b.active);
   const global = must(await sb.from('projects').select('id').eq('is_global', true)).map((x) => x.id);
-  let own = sb.from('actions_view').select('*').eq('project_id', m.project_id).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  let own = sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  own = jphMeeting ? own.eq('is_global', false) : own.eq('project_id', m.project_id);
   if (m.bloc_ids?.length) own = own.overlaps('bloc_ids', m.bloc_ids);
   const [open, jph, closedHere] = await Promise.all([
-    own.order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
+    jphMeeting && !m.bloc_ids?.length ? [] : own.order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
     global.length ? sb.from('actions_view').select('*').in('project_id', global).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`).then(must) : [],
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);
@@ -49,6 +52,8 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
     sap = blocs.map((b) => { const f = sapFigures(sk, sv, b.id, day); return { bloc: b, day: f.day, perf: f.score.performance, qual: f.score.quality, targets: { performance: project.sap_target_perf ?? 90, quality: project.sap_target_qual ?? 90 },
       off: [...f.score.performance.off, ...f.score.quality.off].map((k) => ({ k, code: k.code, name: sapName(k) })) }; }).filter((x) => x.day);
   }
-  const blocLabel = m.bloc_ids?.length && allBlocs.length > 1 ? blocs.map((b) => b.name).join(', ') : '';
+  const blocLabel = !m.bloc_ids?.length ? '' : jphMeeting
+    ? must(await sb.from('blocs').select('name, position, id').in('id', m.bloc_ids).order('position').order('id')).map((b) => b.name).join(', ')
+    : allBlocs.length > 1 ? blocs.map((b) => b.name).join(', ') : '';
   return { m, agenda, attendance, decisions, raised, reviews, guests, project, series, followup, kpis, kpiValues, sap, blocs, blocLabel };
 }

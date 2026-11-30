@@ -170,6 +170,15 @@ export function blocChecks(projectId, selected = [], name = 'bloc') {
 }
 export const readBlocs = (root, name = 'bloc') => [...root.querySelectorAll(`[name=${name}]`)].filter((x) => x.type === 'hidden' || x.checked).map((x) => Number(x.value));
 export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
+// Projects a meeting / series can be organised for: the managed projects, plus the JPH level (administrators).
+export const meetingProjects = () => [...managedProjects(), ...(globalProject() && canManage(globalProject().id) ? [globalProject()] : [])];
+export const projectLabel = (p) => (p?.is_global ? t('jphLevelOption') : `${p?.code || ''} · ${p?.name || ''}`);
+// JPH-level meetings: the follow-up also covers the open actions of the ticked blocs (any project); none = JPH-level only.
+export function jphBlocChecks(selected = [], name = 'bloc') {
+  const list = activeProjects().flatMap((p) => blocsOf(p.id).map((b) => ({ ...b, label: `${p.code} · ${b.name}` })));
+  if (!list.length) return '';
+  return `<fieldset class="bloc-box"><legend>${esc(t('jphFollowBlocs'))}</legend><div class="chips">${list.map((b) => `<label class="chip check-chip"><input type="checkbox" name="${name}" value="${b.id}" ${selected.includes(b.id) ? 'checked' : ''}><span>${esc(b.label)}</span></label>`).join('')}</div><p class="small muted" style="margin:6px 0 0">${esc(t('jphFollowHint'))}</p></fieldset>`;
+}
 export const projectById = (id) => state.projects.find((p) => p.id === id);
 export const personName = (id) => (id ? state.people[id]?.full_name || state.people[id]?.username || '—' : '—');
 
@@ -177,6 +186,11 @@ export const personName = (id) => (id ? state.people[id]?.full_name || state.peo
 const memberCache = {};
 export async function projectMembers(projectId, refresh = false) {
   if (!refresh && memberCache[projectId]) return memberCache[projectId];
+  if (isGlobal(projectId)) { // JPH level: everyone can be invited
+    memberCache[projectId] = Object.values(state.people).filter((p) => p.active !== false).map((p) => ({ ...p, id: p.id }))
+      .sort((a, b) => (a.full_name || a.username || '').localeCompare(b.full_name || b.username || ''));
+    return memberCache[projectId];
+  }
   const rows = await q(sb.from('project_members').select('user_id, role').eq('project_id', projectId));
   memberCache[projectId] = rows.map((r) => ({ ...r, ...(state.people[r.user_id] || {}), id: r.user_id }))
     .filter((p) => p.active !== false).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));

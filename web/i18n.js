@@ -152,6 +152,7 @@ Object.assign(T.en, {
   mailResetIgnore: 'If you did not ask for it, ignore this e-mail: your password does not change.',
   // blocs, JPH level, SAP KPIs
   jphLevel: 'JPH level', jphLevelOption: 'JPH level (all projects and blocs)', jphLevelHint: 'Followed up in every project and every meeting.',
+  jphFollowBlocs: 'Also follow up the open actions of these blocs', jphFollowHint: 'JPH-level actions are always followed up. Tick blocs to add their open actions.',
   jphLevelInfo: 'Actions at JPH level ({c}-0001…) concern every project and bloc: they appear in every list, board and meeting follow-up. Administrators create them.',
   blocs: 'Blocs', bloc: 'Bloc', level: 'Level', addBloc: 'Add bloc', blocNamePh: 'e.g. Bloc 7', sapEntity: 'Name in the SAP KPI file',
   blocsHelp: 'Meetings choose one or more blocs; every action belongs to one or more blocs. The SAP name links the bloc to its row in the daily SAP KPI file.',
@@ -348,6 +349,7 @@ Object.assign(T.fr, {
   mailResetIgnore: "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.",
   // blocs, niveau JPH, KPI SAP
   jphLevel: 'Niveau JPH', jphLevelOption: 'Niveau JPH (tous projets et blocs)', jphLevelHint: 'Suivie dans tous les projets et toutes les réunions.',
+  jphFollowBlocs: 'Suivre aussi les actions ouvertes de ces blocs', jphFollowHint: 'Les actions niveau JPH sont toujours suivies. Cochez des blocs pour ajouter leurs actions ouvertes.',
   jphLevelInfo: 'Les actions de niveau JPH ({c}-0001…) concernent tous les projets et blocs : elles apparaissent dans chaque liste, tableau et suivi de réunion. Les administrateurs les créent.',
   blocs: 'Blocs', bloc: 'Bloc', level: 'Niveau', addBloc: 'Ajouter un bloc', blocNamePh: 'ex. Bloc 7', sapEntity: 'Nom dans le fichier KPI SAP',
   blocsHelp: 'Les réunions choisissent un ou plusieurs blocs ; chaque action appartient à un ou plusieurs blocs. Le nom SAP relie le bloc à sa ligne dans le fichier KPI SAP quotidien.',
