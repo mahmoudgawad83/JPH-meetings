@@ -72,6 +72,11 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `email_requests` kind `welcome` / `temp_password` + `account_secrets` (service role only, deleted after sending).
   Forgot password: `request_password_reset(username)` (anon, max 3/h, silent for unknown users) → kind `reset`, link
   `#/reset?token=…` valid 1 h, once; `reset_password(token, password)`. Sent by `processAccounts` in `jobs/run.mjs`.
+- Bulk users: `web/users-import.js` (Admin › Users › Export list / Import users). Same Excel format both ways (Username,
+  Full name, E-mail, Language, Company, Phone, Admin, one column per project code with Chair/Planner/Member/None). No
+  passwords in the file: random temporary password per new user, welcome e-mail if they have an address, login sheet
+  (Excel, generated once, kept nowhere) for the rest. Existing usernames skipped unless "update" is ticked; passwords of
+  existing users never change. The e-mail job's `processAccounts` sends every queued account e-mail on each run.
 - Base design (2026-11 redesign, from design direction A "Executive Clean"): desktop header bar (`.appbar`, no side menu),
   full-width pages (`--page-w` 1440px), hairline panels on #F5F7FB, connected figure strips (`.kpis`), compact empty states,
   Inter Tight for headings and figures. Dashboard order: figures › my actions | upcoming meetings › SAP › daily KPIs › trends.

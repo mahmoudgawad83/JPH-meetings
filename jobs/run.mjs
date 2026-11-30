@@ -174,8 +174,9 @@ async function accountEmail(req) {
   else if (emailEnabled) await done('skipped', 'No e-mail address');
 }
 async function processAccounts() {
-  let qy = sb.from('email_requests').select('*').in('kind', ['welcome', 'temp_password', 'reset']).order('created_at').limit(50);
-  qy = REQUEST ? qy.eq('id', REQUEST) : qy.eq('status', 'queued');
+  // Every queued account e-mail, whatever request started this run: a bulk import starts many runs at once and
+  // GitHub keeps only the latest waiting one, so each run sends everything still queued.
+  const qy = sb.from('email_requests').select('*').in('kind', ['welcome', 'temp_password', 'reset']).eq('status', 'queued').order('created_at').limit(200);
   for (const req of must(await qy)) {
     try { await accountEmail(req); }
     catch (e) {

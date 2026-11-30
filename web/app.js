@@ -6,6 +6,7 @@ import {
   render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
+import { importUsersDialog, exportUsers } from './users-import.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
@@ -423,11 +424,15 @@ async function adminUsers(pane) {
   };
   pane.innerHTML = `<div class="row wrap" style="margin-bottom:var(--s3)">
       <label class="field grow" style="min-width:200px"><span class="sr">${esc(t('search'))}</span><input class="input" type="search" id="userSearch" placeholder="${esc(t('search'))}"></label>
+      <button class="btn" id="exportUsers">${icon('download')}${esc(t('impExport'))}</button>
+      <button class="btn" id="importUsers">${icon('file')}${esc(t('impTitle'))}</button>
       <button class="btn primary" id="addUser">${icon('plus')}${esc(t('newUser'))}</button></div>
     <div class="user-list" id="userList"></div>`;
   render();
   pane.querySelector('#userSearch').oninput = (e) => render(e.target.value);
   pane.querySelector('#addUser').onclick = () => userDialog(null, [], pane);
+  pane.querySelector('#exportUsers').onclick = (e) => busy(e.currentTarget, exportUsers, t('preparing'));
+  pane.querySelector('#importUsers').onclick = () => importUsersDialog(() => { clearMemberCache(); adminUsers(pane); });
 }
 
 function userDialog(u, roles, pane) {

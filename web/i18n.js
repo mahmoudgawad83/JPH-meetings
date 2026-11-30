@@ -95,6 +95,20 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  // bulk user import
+  impTitle: 'Import users', impExport: 'Export list', impTemplate: 'Download the list / template', impRun: 'Import',
+  impHelp: 'Excel file with one row per person: Username (optional, made from the e-mail or name), Full name, E-mail, Language (fr/en), Company, Phone, Admin (yes/no) and one column per project code with Chair, Planner or Member. Start from "Download the list": it has the right columns and today’s users. Passwords are created by the app: never put them in the file.',
+  impFound: '{n} row(s) on sheet "{s}"', impToCreate: 'new', impToUpdate: 'to update', impToSkip: 'already exist (skipped)', impWithErrors: 'with errors (not imported)',
+  impNoProjectCols: 'No project columns found: no project roles will be set.', impWelcome: 'Send the welcome e-mail (username + temporary password) to new users who have an e-mail address',
+  impUpdate: 'Update people who already exist (name, e-mail, language, company, phone, admin, roles; never their password)',
+  impRoles: 'Roles', impAction: 'Import', impDerived: 'created', impNoEmail: 'no e-mail', imp_create: 'New', imp_update: 'Update', imp_skip: 'Exists: skipped', imp_error: 'Error',
+  impBadRole: 'Unknown role "{v}" for {p} (Chair, Planner, Member or None)', impNoName: 'Full name missing', impDuplicate: 'Username twice in the file',
+  impNoRows: 'No users found. The first row must hold the column names (use "Download the list").', impProgress: 'Importing {n} / {total}…',
+  impDone: 'Done: {c} created, {u} updated, {m} welcome e-mail(s) on their way.', impMailed: 'E-mailed', yes: 'yes', no: 'no',
+  impSheetTitle: 'Login sheet.', impSheetHint: 'Username and temporary password of each new user, to hand out to those without e-mail. It is not kept anywhere: download it now. Everyone chooses their own password at first sign-in.',
+  impSheetBtn: 'Download the login sheet ({n})', impSheetSaved: 'Login sheet downloaded. Keep it safe and delete it once handed out.', impSheetFoot: 'Sign in at {url}. You will be asked to choose your own password.',
+  usersGuideSheet: 'Guide',
+  usersGuideText: 'One row per person. Columns: Username, Full name, E-mail, Language, Company, Phone, Admin, then one column per project code.\nUsername: 3–30 letters, digits, dot, dash or underscore. Leave empty to create it from the e-mail (before @) or from the name.\nProject columns: Chair, Planner or Member. Empty = no change for existing users. None = remove from the project.\nAdmin: yes for administrators of the whole app.\nNo password column: the app creates a temporary password for each new user, e-mails it with the welcome e-mail, and gives you a login sheet for people without e-mail.\nExisting usernames are skipped unless you tick "Update people who already exist" when importing.',
   look: 'Look', lookDefault: 'Organisation default', lookDefaultHint: 'Follows Admin › Settings (now: {l}).', lookApplied: 'Look changed on this device.',
   lookHintMe: 'Choose how the app looks on this device. Data and features are the same in every look.',
   lookDefaultTitle: 'Default look', lookHintAdmin: 'The look everyone sees unless they choose another one in My account.',
@@ -266,6 +280,20 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  // import d'utilisateurs
+  impTitle: 'Importer des utilisateurs', impExport: 'Exporter la liste', impTemplate: 'Télécharger la liste / le modèle', impRun: 'Importer',
+  impHelp: "Fichier Excel avec une ligne par personne : Nom d'utilisateur (facultatif, créé à partir de l'e-mail ou du nom), Nom complet, E-mail, Langue (fr/en), Société, Téléphone, Admin (oui/non) et une colonne par code projet avec Animateur, Planificateur ou Membre. Partez de « Télécharger la liste » : elle a les bonnes colonnes et les utilisateurs actuels. Les mots de passe sont créés par l'application : ne les mettez jamais dans le fichier.",
+  impFound: '{n} ligne(s) sur la feuille « {s} »', impToCreate: 'nouveaux', impToUpdate: 'à mettre à jour', impToSkip: 'existent déjà (ignorés)', impWithErrors: 'avec erreurs (non importés)',
+  impNoProjectCols: 'Aucune colonne projet trouvée : aucun rôle ne sera attribué.', impWelcome: "Envoyer l'e-mail de bienvenue (identifiant + mot de passe temporaire) aux nouveaux utilisateurs qui ont une adresse e-mail",
+  impUpdate: 'Mettre à jour les personnes existantes (nom, e-mail, langue, société, téléphone, admin, rôles ; jamais le mot de passe)',
+  impRoles: 'Rôles', impAction: 'Import', impDerived: 'créé', impNoEmail: 'pas d’e-mail', imp_create: 'Nouveau', imp_update: 'Mise à jour', imp_skip: 'Existe : ignoré', imp_error: 'Erreur',
+  impBadRole: 'Rôle inconnu « {v} » pour {p} (Animateur, Planificateur, Membre ou Aucun)', impNoName: 'Nom complet manquant', impDuplicate: "Nom d'utilisateur en double dans le fichier",
+  impNoRows: 'Aucun utilisateur trouvé. La première ligne doit contenir les noms de colonnes (utilisez « Télécharger la liste »).', impProgress: 'Import {n} / {total}…',
+  impDone: 'Terminé : {c} créé(s), {u} mis à jour, {m} e-mail(s) de bienvenue en route.', impMailed: 'E-mail envoyé', yes: 'oui', no: 'non',
+  impSheetTitle: 'Fiche des identifiants.', impSheetHint: "Identifiant et mot de passe temporaire de chaque nouvel utilisateur, à remettre à ceux qui n'ont pas d'e-mail. Elle n'est conservée nulle part : téléchargez-la maintenant. Chacun choisit son mot de passe à la première connexion.",
+  impSheetBtn: 'Télécharger la fiche des identifiants ({n})', impSheetSaved: 'Fiche téléchargée. Gardez-la en lieu sûr et supprimez-la une fois remise.', impSheetFoot: 'Connexion : {url}. Il vous sera demandé de choisir votre mot de passe.',
+  usersGuideSheet: 'Mode d’emploi',
+  usersGuideText: "Une ligne par personne. Colonnes : Username, Full name, E-mail, Language, Company, Phone, Admin, puis une colonne par code projet.\nUsername : 3 à 30 lettres, chiffres, point, tiret ou souligné. Laissez vide pour le créer à partir de l'e-mail (avant @) ou du nom.\nColonnes projet : Chair, Planner ou Member (ou Animateur, Planificateur, Membre). Vide = pas de changement pour les utilisateurs existants. None/Aucun = retirer du projet.\nAdmin : yes/oui pour les administrateurs de toute l'application.\nPas de colonne mot de passe : l'application crée un mot de passe temporaire pour chaque nouvel utilisateur, l'envoie avec l'e-mail de bienvenue et vous donne une fiche des identifiants pour ceux sans e-mail.\nLes identifiants existants sont ignorés sauf si vous cochez « Mettre à jour les personnes existantes » à l'import.",
   look: 'Apparence', lookDefault: "Par défaut de l'organisation", lookDefaultHint: 'Suit Admin › Paramètres (actuellement : {l}).', lookApplied: 'Apparence changée sur cet appareil.',
   lookHintMe: "Choisissez l'apparence de l'application sur cet appareil. Les données et fonctions sont les mêmes partout.",
   lookDefaultTitle: 'Apparence par défaut', lookHintAdmin: "L'apparence vue par tous, sauf si chacun en choisit une autre dans Mon compte.",
