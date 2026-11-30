@@ -6,7 +6,7 @@
 import { t } from './i18n.js';
 import {
   sb, state, icon, esc, toast, busy, q, openDialog, dialogHead, loadScript, errText, canManage, managedProjects, globalProject,
-  isGlobal, blocsOf, blocChecks, readBlocs, projectLabel, statusBadge, fmtDate,
+  isGlobal, blocsOf, blocChecks, readBlocs, projectLabel, statusBadge, fmtDate, seriesFor, seriesLabel,
 } from './core.js';
 
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
@@ -110,10 +110,13 @@ export async function importActionsDialog(onDone) {
       <label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}">${esc(projectLabel(p))}</option>`).join('')}</select></label>
       <label class="field"><span class="lbl">${esc(t('sapFile'))}</span><input class="input" type="file" name="file" accept=".xlsx"></label>
     </div>
+    <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id"></select><span class="hint">${esc(t('actImpSeriesHint'))}</span></label>
     <div id="aiBlocs"></div>
     <div id="aiPreview"></div>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" disabled>${esc(t('impRun'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements, box = d.querySelector('#aiPreview'), go = f.querySelector('[type=submit]');
+    const drawSeries = () => { el.series_id.innerHTML = [['', t('noSeriesAction')], ...seriesFor(pid).map((x) => [x.id, seriesLabel(x)])].map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join(''); };
+    drawSeries();
     const drawBlocs = () => { d.querySelector('#aiBlocs').innerHTML = isGlobal(pid) ? `<p class="small muted">${esc(t('jphLevelHint'))}</p>` : blocChecks(pid, blocsOf(pid).map((b) => b.id)); };
     drawBlocs();
     const loadExisting = async () => {
@@ -153,7 +156,7 @@ export async function importActionsDialog(onDone) {
       await loadExisting();
     }, t('sapReading')).then(() => { if (parsed) draw(); else go.disabled = true; }); // busy() restores the button: draw after
     el.file.onchange = read;
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); drawBlocs(); if (parsed) { await loadExisting(); draw(); } };
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); drawBlocs(); drawSeries(); if (parsed) { await loadExisting(); draw(); } };
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!parsed) return;
@@ -168,7 +171,7 @@ export async function importActionsDialog(onDone) {
           // Every row carries the same fields (PostgREST bulk insert).
           const ins = chunk.map((r) => ({
             project_id: pid, description: r.description, owner_id: r.owner?.id || null, owner_text: r.owner ? '' : r.ownerText, due_date: r.due,
-            priority: r.priority, status: r.status, equipment: r.equipment, bloc_ids: blocIds,
+            priority: r.priority, status: r.status, equipment: r.equipment, bloc_ids: blocIds, series_id: el.series_id.value ? Number(el.series_id.value) : null,
             created_at: r.raised ? `${r.raised}T08:00:00Z` : new Date().toISOString(),
             closed_at: ['done', 'cancelled'].includes(r.status) ? `${r.closed || r.due || r.raised || new Date().toISOString().slice(0, 10)}T12:00:00Z` : null,
           }));

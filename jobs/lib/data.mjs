@@ -21,15 +21,19 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   const allBlocs = jphMeeting ? [] : must(await sb.from('blocs').select('*').eq('project_id', m.project_id).order('position').order('id'));
   const blocs = m.bloc_ids?.length ? allBlocs.filter((b) => m.bloc_ids.includes(b.id)) : allBlocs.filter((b) => b.active);
   const global = must(await sb.from('projects').select('id').eq('is_global', true)).map((x) => x.id);
-  let own = sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  // Same rule as the app: the meeting's series, plus actions without a series by project / bloc, plus JPH-level ones without a series.
+  const OPENS = ['open', 'in_progress', 'waiting'], notHere = `meeting_id.is.null,meeting_id.neq.${m.id}`;
+  let own = sb.from('actions_view').select('*').in('status', OPENS).or(notHere).is('series_id', null);
   own = jphMeeting ? own.eq('is_global', false) : own.eq('project_id', m.project_id);
   if (m.bloc_ids?.length) own = own.overlaps('bloc_ids', m.bloc_ids);
-  const [open, jph, closedHere] = await Promise.all([
+  const [inSeries, open, jph, closedHere] = await Promise.all([
+    m.series_id ? sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere).then(must) : [],
     jphMeeting && !m.bloc_ids?.length ? [] : own.order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
-    global.length ? sb.from('actions_view').select('*').in('project_id', global).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`).then(must) : [],
+    global.length ? sb.from('actions_view').select('*').in('project_id', global).is('series_id', null).in('status', OPENS).or(notHere).then(must) : [],
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);
-  const followup = [...open, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)];
+  const seen = new Set();
+  const followup = [...inSeries, ...open, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)].filter((a) => !seen.has(a.id) && seen.add(a.id));
   // KPIs of the meeting day (in the site's time zone), per bloc when the meeting covers several
   const day = zonedParts(new Date(m.starts_at), tz).ymd;
   const hasKpi = agenda.some((x) => x.is_kpi);

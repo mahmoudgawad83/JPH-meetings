@@ -27,6 +27,7 @@ function columns() {
   return [
     { key: 'ref', h: t('ref'), w: 12, v: (a) => a.ref },
     { key: 'project', h: t('level'), w: 18, v: (a) => levelText(a) },
+    { key: 'series', h: t('seriesOne'), w: 24, v: (a) => a.series_name || '' },
     { key: 'description', h: t('description'), w: 60, v: (a) => a.description },
     { key: 'equipment', h: t('equipment'), w: 18, v: (a) => a.equipment || '' },
     { key: 'owner', h: t('owner'), w: 20, v: (a) => a.owner_name || '' },
@@ -145,12 +146,13 @@ const tableStyles = {
 async function actionsPdf(rows, title, meta) {
   const doc = await newPdf('landscape');
   const y = await pdfHeader(doc, title, meta);
-  const cols = columns().filter((c) => !['created', 'closed'].includes(c.key));
+  const cols = columns().filter((c) => !['created', 'closed', 'raised'].includes(c.key));
+  const PDF_W = { ref: { cellWidth: 20, fontStyle: 'bold' }, project: { cellWidth: 24 }, series: { cellWidth: 30 }, description: { cellWidth: 'auto' }, equipment: { cellWidth: 26 }, owner: { cellWidth: 30 }, due: { cellWidth: 20 }, priority: { cellWidth: 18 }, status: { cellWidth: 28 } };
   doc.autoTable({
     ...tableStyles, startY: y,
     head: [cols.map((c) => c.h)],
     body: rows.map((a) => cols.map((c) => (c.key === 'due' ? fmtDate(a.due_date) : c.v(a)))),
-    columnStyles: { 0: { cellWidth: 20, fontStyle: 'bold' }, 1: { cellWidth: 24 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 28 }, 4: { cellWidth: 30 }, 5: { cellWidth: 20 }, 6: { cellWidth: 18 }, 7: { cellWidth: 28 }, 8: { cellWidth: 34 } },
+    columnStyles: Object.fromEntries(cols.map((c, i) => [i, PDF_W[c.key] || { cellWidth: 'auto' }])), // by key: columns can be added
     didParseCell: (h) => {
       if (h.section !== 'body') return;
       const a = rows[h.row.index], key = cols[h.column.index].key;
@@ -186,7 +188,7 @@ async function saveDocx(D, sections, name) {
 async function actionsDocx(rows, title, meta) {
   const D = await docxLib();
   const cols = columns().filter((c) => !['created', 'closed', 'project', 'raised'].includes(c.key));
-  const widths = { ref: 9, description: 38, equipment: 12, owner: 13, due: 9, priority: 8, status: 11 };
+  const widths = { ref: 9, series: 12, description: 28, equipment: 10, owner: 13, due: 9, priority: 8, status: 11 }; // % of the width, sum 100
   const usable = 16838 - 1440; // A4 landscape width minus margins, in twips
   const table = new D.Table({
     width: { size: usable, type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED,

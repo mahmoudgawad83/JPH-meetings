@@ -4,21 +4,22 @@ import {
   sb, state, icon, esc, today, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers,
   fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES, addDays, daysLate, errText,
-  levelHtml, globalProject, isGlobal, blocsOf, blocChecks, readBlocs, blocName,
+  levelHtml, globalProject, isGlobal, blocsOf, blocChecks, readBlocs, blocName, seriesFor, seriesName, seriesLabel,
 } from './core.js';
 import { exportActions } from './exports.js';
 import { importActionsDialog } from './actions-import.js';
 import { live } from './core.js';
 
 const OPEN = ['open', 'in_progress', 'waiting'];
-const FILTER_KEYS = ['q', 'project', 'level', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view'];
+const FILTER_KEYS = ['q', 'project', 'series', 'level', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view', 'group'];
+const GROUPS = ['series', 'project', 'owner', 'none'];
 
 // Compact row used on the dashboard and in meeting pages.
 export function actionRow(a, { showProject = true } = {}) {
   return `<button type="button" class="list-card action-card" data-action="${a.id}">
     <span class="grow"><span class="row wrap" style="gap:6px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}</span>
       <span class="desc">${esc(a.description)}</span>
-      <span class="small muted">${levelHtml(a, { showProject }) ? `${levelHtml(a, { showProject })} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
+      <span class="small muted">${a.series_name ? `<span class="series-tag">${icon('series')}${esc(a.series_name)}</span> · ` : ''}${levelHtml(a, { showProject }) ? `${levelHtml(a, { showProject })} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
     ${prioBadge(a.priority)}</button>`;
 }
 // Clicking an action card anywhere opens the dialog.
@@ -52,6 +53,7 @@ function buildQuery(f) {
     else if (ids.length) x = x.overlaps('bloc_ids', ids.map(Number));
     else if (jph) x = x.eq('is_global', true);
   }
+  if (f.series) x = f.series === 'none' ? x.is('series_id', null) : x.eq('series_id', Number(f.series));
   if (f.owner) x = f.owner === 'none' ? x.is('owner_id', null) : x.eq('owner_id', f.owner === 'me' ? state.profile.id : f.owner);
   if (f.status) x = x.in('status', f.status.split(','));
   if (f.priority) x = x.in('priority', f.priority.split(','));
@@ -70,6 +72,7 @@ function buildQuery(f) {
 export function describeFilters(f) {
   const parts = [];
   if (f.project) parts.push(`${t('project')}: ${projectById(Number(f.project))?.code || '?'}`);
+  if (f.series) parts.push(`${t('seriesOne')}: ${f.series === 'none' ? t('noSeriesAction') : seriesName(Number(f.series)) || '?'}`);
   if (f.level) parts.push(`${t('level')}: ${f.level.split(',').map((v) => (v === 'jph' ? t('jphLevel') : blocName(Number(v)))).join(', ')}`);
   if (f.owner) parts.push(`${t('owner')}: ${f.owner === 'me' ? personName(state.profile.id) : f.owner === 'none' ? t('unassigned') : personName(f.owner)}`);
   if (f.status) parts.push(`${t('status')}: ${f.status.split(',').map(statusLabel).join(', ')}`);
@@ -101,6 +104,8 @@ export async function renderActions(params) {
     <form class="filters card flat collapsed" id="filters" role="search">
       <label class="field f-search"><span class="lbl">${esc(t('search'))}</span><input class="input" type="search" name="q" value="${esc(f.q || '')}" placeholder="${esc(t('searchActions'))}"></label>
       ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span>${sel('project', [['', t('all')], ...projects.map((p) => [p.id, p.code])], f.project)}</label>` : ''}
+      <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span>${sel('series', [['', t('all')], ['none', t('noSeriesAction')], ...state.series.filter((x) => !f.project || x.project_id === Number(f.project) || isGlobal(x.project_id)).slice().sort((a, b) => seriesLabel(a).localeCompare(seriesLabel(b))).map((x) => [x.id, seriesLabel(x)])], f.series)}</label>
+      ${view === 'list' ? `<label class="field"><span class="lbl">${esc(t('groupList'))}</span>${sel('group', GROUPS.map((g) => [g === 'series' ? '' : g, t(`grp_${g}`)]), f.group || '')}</label>` : ''}
       ${levelChips(f, projects)}
       <label class="field"><span class="lbl">${esc(t('owner'))}</span>${sel('owner', [['', t('all')], ['me', t('me')], ['none', t('unassigned')], ...owners.map((p) => [p.id, p.full_name || p.username])], f.owner)}</label>
       <label class="field"><span class="lbl">${esc(t('priority'))}</span>${sel('priority', [['', t('all')], ...PRIORITIES.map((p) => [p, prioLabel(p)])], f.priority)}</label>
@@ -126,7 +131,7 @@ export async function renderActions(params) {
     catch (e) { list.innerHTML = `<div class="card empty">${esc(String(e.message || e))}</div>`; return; }
     document.getElementById('count').textContent = t('nActions', { n: rows.length });
     if (view !== 'list') { list.innerHTML = board(rows, view, projects.length > 1); bindBoard(list, rows, view, load); return; }
-    list.innerHTML = rows.length ? table(rows, projects.length > 1) : `<div class="card empty">${icon('actions')}<p>${esc(t('noActionsMatch'))}</p></div>`;
+    list.innerHTML = rows.length ? grouped(rows, projects.length > 1, f.group || 'series') : `<div class="card empty">${icon('actions')}<p>${esc(t('noActionsMatch'))}</p></div>`;
     bindActionCards(list, load);
   };
   let timer;
@@ -182,10 +187,25 @@ function levelChips(f, projects) {
     ${blocs.map((b) => `<button type="button" class="chip" data-level="${b.id}" aria-pressed="${set.has(String(b.id))}">${esc(b.label)}</button>`).join('')}</div></fieldset>`;
 }
 
-function table(rows, showProject) {
+// List grouped into collapsible sections (series by default; project, owner or none).
+function grouped(rows, showProject, by) {
+  if (by === 'none') return table(rows, showProject);
+  const keyOf = (a) => (by === 'series' ? a.series_id || 0 : by === 'project' ? a.project_id : a.owner_id || `t:${a.owner_name || ''}`);
+  const nameOf = (a) => (by === 'series' ? a.series_name || t('noSeriesAction') : by === 'project' ? (a.is_global ? t('jphLevel') : `${a.project_code} · ${a.project_name}`) : a.owner_name || t('unassigned'));
+  const groups = new Map();
+  for (const a of rows) { const k = keyOf(a); if (!groups.has(k)) groups.set(k, { name: nameOf(a), rows: [] }); groups.get(k).rows.push(a); }
+  const list = [...groups.entries()].sort(([ka, a], [kb, b]) => (ka === 0) - (kb === 0) || a.name.localeCompare(b.name));
+  return list.map(([, g]) => {
+    const open = g.rows.filter((a) => OPEN.includes(a.status)).length, late = g.rows.filter((a) => a.overdue).length;
+    return `<details class="act-group" open><summary><span class="grow"><b>${esc(g.name)}</b></span><span class="small muted">${esc(t('nActions', { n: g.rows.length }))}</span>
+      ${open ? `<span class="badge">${esc(t('nOpen', { n: open }))}</span>` : ''}${late ? `<span class="badge late">${icon('late')}${esc(t('nLate', { n: late }))}</span>` : ''}</summary>
+      ${table(g.rows, showProject, by === 'series')}</details>`;
+  }).join('');
+}
+function table(rows, showProject, hideSeries = false) {
   const tr = (a) => `<tr data-action="${a.id}" tabindex="0">
     <td class="num nowrap"><strong>${esc(a.ref)}</strong></td>
-    <td><span class="desc">${esc(a.description)}</span>${a.equipment ? `<span class="small muted" style="display:block;margin-top:2px">${esc(a.equipment)}</span>` : ''}</td>
+    <td><span class="desc">${esc(a.description)}</span>${a.equipment || (a.series_name && !hideSeries) ? `<span class="small muted" style="display:block;margin-top:2px">${[a.series_name && !hideSeries ? `${icon('series')}${esc(a.series_name)}` : '', esc(a.equipment || '')].filter(Boolean).join(' · ')}</span>` : ''}</td>
     <td class="small">${levelHtml(a, { showProject }) || '—'}</td>
     <td>${esc(a.owner_name || '—')}</td>
     <td class="num nowrap">${esc(fmtDate(a.due_date))}</td>
@@ -222,10 +242,14 @@ export async function actionDialog(opts = {}) {
     .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
   const opt = (list, cur, lbl) => list.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(lbl(v))}</option>`).join('');
   const pre = opts.prefill || {}; // e.g. a follow-on action from a reviewed one
+  const seriesOpts = (pid, cur) => [['', t('noSeriesAction')], ...seriesFor(pid).map((x) => [x.id, isGlobal(x.project_id) && !isGlobal(pid) ? seriesLabel(x) : x.name]),
+    ...(cur && !seriesFor(pid).some((x) => x.id === cur) ? [[cur, seriesName(cur) || '?']] : [])]
+    .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
 
   const details = editable ? `
     ${!a && projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${p.is_global ? esc(t('jphLevelOption')) : `${esc(p.code)} · ${esc(p.name)}`}</option>`).join('')}</select></label>` : ''}
     <div id="blocBox">${isGlobal(projectId) ? `<p class="small muted">${levelHtml({ project_id: projectId })} ${esc(t('jphLevelHint'))}</p>` : blocChecks(projectId, startBlocs)}</div>
+    <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id">${seriesOpts(projectId, a ? a.series_id : opts.seriesId)}</select><span class="hint">${esc(t('actionSeriesHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('description'))}</span><textarea class="input" name="description" rows="3">${esc(a?.description || pre.description || '')}</textarea></label>
     <div class="form-grid three">
       <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id || pre.owner_id)}</select></label>
@@ -236,7 +260,7 @@ export async function actionDialog(opts = {}) {
     <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>` : `
     <div class="readonly stack-sm">
       <p class="desc-lg">${esc(a.description)}</p>
-      <dl class="facts"><div><dt>${esc(t('level'))}</dt><dd>${levelHtml(a)}</dd></div><div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
+      <dl class="facts"><div><dt>${esc(t('level'))}</dt><dd>${levelHtml(a)}</dd></div>${a.series_name ? `<div><dt>${esc(t('seriesOne'))}</dt><dd>${esc(a.series_name)}</dd></div>` : ''}<div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
         <div><dt>${esc(t('priority'))}</dt><dd>${prioBadge(a.priority)}</dd></div>${a.equipment ? `<div><dt>${esc(t('equipment'))}</dt><dd>${esc(a.equipment)}</dd></div>` : ''}
 </dl>
     </div>`;
@@ -270,6 +294,7 @@ export async function actionDialog(opts = {}) {
       projectId = Number(el.project_id.value);
       const ms = await ownersFor(projectId); members.splice(0, members.length, ...ms);
       el.owner_id.innerHTML = ownerOpts(projectId, '');
+      if (el.series_id) el.series_id.innerHTML = seriesOpts(projectId, seriesFor(projectId).some((x) => x.id === Number(el.series_id.value)) ? Number(el.series_id.value) : null);
       d.querySelector('#blocBox').innerHTML = isGlobal(projectId) ? `<p class="small muted">${levelHtml({ project_id: projectId })} ${esc(t('jphLevelHint'))}</p>` : blocChecks(projectId, opts.blocIds || []);
     };
     d.querySelector('[data-act=delete]')?.addEventListener('click', async () => {
@@ -290,7 +315,7 @@ export async function actionDialog(opts = {}) {
         if (editable) {
           const row = {
             description: el.description.value.trim(), owner_id: el.owner_id.value || null, owner_text: el.owner_text.value.trim(), priority: el.priority.value,
-            equipment: el.equipment.value.trim(), bloc_ids: isGlobal(projectId) ? [] : blocIds,
+            equipment: el.equipment.value.trim(), bloc_ids: isGlobal(projectId) ? [] : blocIds, series_id: el.series_id.value ? Number(el.series_id.value) : null,
           };
           if (!a) {
             Object.assign(row, { project_id: projectId, due_date: el.due_date.value || null, meeting_id: opts.meetingId || null, agenda_item_id: opts.agendaItemId || null });
@@ -357,7 +382,7 @@ function boardCard(a, showProject) {
   return `<article class="kb-card${late ? ' is-late' : ''}" data-action="${a.id}" ${mine && a.status !== 'cancelled' ? 'draggable="true"' : ''} tabindex="0" aria-label="${esc(`${a.ref} ${a.description}`)}">
     <div class="kb-top"><span class="ref">${esc(a.ref)}</span>${prioBadge(a.priority)}</div>
     <p class="kb-desc">${esc(a.description)}</p>
-    ${a.equipment ? `<p class="kb-eq small muted">${esc(a.equipment)}</p>` : ''}
+    ${a.equipment || a.series_name ? `<p class="kb-eq small muted">${[a.series_name ? `${icon('series')}${esc(a.series_name)}` : '', esc(a.equipment || '')].filter(Boolean).join(' · ')}</p>` : ''}
     <div class="kb-foot small"><span class="kb-owner">${esc(a.owner_name || t('unassigned'))}</span>
       <span class="kb-due${late ? ' late' : ''}">${late ? `${icon('late')}${esc(t('lateBy', { n: daysLate(a.due_date) }))}` : a.due_date ? `${icon('soon')}${esc(fmtDate(a.due_date))}` : ''}</span></div>
     <span class="kb-proj small muted">${levelHtml(a, { showProject })}</span>

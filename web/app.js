@@ -16,7 +16,7 @@ const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
 async function loadContext() {
   const uid = state.session.user.id;
-  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes, groupsRes, gmRes] = await Promise.all([
+  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes, groupsRes, gmRes, seriesRes] = await Promise.all([
     sb.from('profiles').select('*').eq('id', uid).single(),
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
@@ -25,6 +25,7 @@ async function loadContext() {
     sb.from('blocs').select('*').order('position').order('id'),
     sb.from('user_groups').select('*').order('position').order('name'),
     sb.from('user_group_members').select('*'),
+    sb.from('meeting_series').select('id, name, project_id, active').order('name'),
   ]);
   const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes].find((r) => r.error)?.error;
   if (firstErr) throw new Error(firstErr.message);
@@ -38,6 +39,7 @@ async function loadContext() {
   state.blocs = blocsRes.data || [];
   state.groups = groupsRes.error ? [] : groupsRes.data || []; // before the Build 18 SQL is run: no groups
   state.groupMembers = gmRes.error ? [] : gmRes.data || [];
+  state.series = seriesRes.error ? [] : seriesRes.data || [];
   if (state.profile.language && state.profile.language !== getLang()) setLang(state.profile.language);
   applyLook(); // organisation default unless this device has its own choice
 }

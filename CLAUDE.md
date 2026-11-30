@@ -125,3 +125,9 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `owner_text` (shared owners "A / B" always text); "Stand By" in status or due → waiting; created_at = meeting date,
   closed_at = closing date (trigger keeps an inserted closed_at); one history comment per action (source, MOM ref, meeting,
   remarks). Duplicates (same description + raised date in the project) are skipped, so re-importing is safe.
+- Actions belong to a series (Build 20): `actions.series_id` (backfilled from the meeting's series; trigger
+  `actions_series_default` fills it from `meeting_id`). A meeting follows up: open actions of its series (any project) +
+  actions without a series by the project / bloc rule + JPH-level actions without a series (`loadFollowup` in meetings.js,
+  same in `jobs/lib/data.mjs`). `actions_view.series_name`. Actions page: Series filter, "Group by" series (default) /
+  project / owner / none (`grouped`), series on rows / cards / dialog (`seriesFor`, `seriesLabel`, `state.series`,
+  `refreshSeries` in core.js); Series column in exports (PDF/Word widths by column key); series chosen in the action import.

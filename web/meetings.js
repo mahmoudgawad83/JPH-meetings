@@ -4,7 +4,7 @@ import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, meetingProjects, canCreateMeeting, isMeetingOwner, canNoteMeeting, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
   fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
-  blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml, groupChips, bindGroupChips,
+  blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml, groupChips, bindGroupChips, refreshSeries,
 } from './core.js';
 import { sapPanel } from './sap.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
@@ -253,7 +253,7 @@ async function seriesDialog(s) {
         };
         if (s) { row.active = el.active.checked; await q(sb.from('meeting_series').update(row).eq('id', s.id).select('id')); }
         else await q(sb.from('meeting_series').insert({ ...row, project_id: pid }).select('id'));
-        d.close(); toast(t('saved')); renderSeries();
+        d.close(); toast(t('saved')); await refreshSeries(); renderSeries();
       });
     };
   }, 'wide');
@@ -284,19 +284,25 @@ async function loadMeeting(id) {
 // plus actions closed during this meeting (so they stay visible with their new status).
 // Only the meeting's blocs, plus the JPH-level actions (they are followed up in every meeting).
 async function loadFollowup(m) {
+  // A meeting follows up: the open actions of its series (any project), plus actions without a series by the project /
+  // bloc rule (a JPH meeting: JPH-level ones and those of its ticked blocs; JPH-level ones without a series everywhere),
+  // plus actions closed during this meeting (they stay visible with their new status).
   const blocs = m.bloc_ids?.length ? m.bloc_ids : null;
   const jphMeeting = isGlobal(m.project_id);
-  // A JPH-level meeting follows up the JPH-level actions plus the open actions of the ticked blocs (any project).
-  let own = sb.from('actions_view').select('*').in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`);
+  const OPENS = ['open', 'in_progress', 'waiting'];
+  const notHere = `meeting_id.is.null,meeting_id.neq.${m.id}`;
+  let own = sb.from('actions_view').select('*').in('status', OPENS).or(notHere).is('series_id', null);
   own = jphMeeting ? own.eq('is_global', false) : own.eq('project_id', m.project_id);
   if (blocs) own = own.overlaps('bloc_ids', blocs);
   const G = globalProject();
-  const [open, jph, closedHere] = await Promise.all([
+  const [series, open, jph, closedHere] = await Promise.all([
+    m.series_id ? q(sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere)) : [],
     jphMeeting && !blocs ? [] : q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
-    G ? q(sb.from('actions_view').select('*').eq('project_id', G.id).in('status', ['open', 'in_progress', 'waiting']).or(`meeting_id.is.null,meeting_id.neq.${m.id}`)) : [],
+    G ? q(sb.from('actions_view').select('*').eq('project_id', G.id).is('series_id', null).in('status', OPENS).or(notHere)) : [],
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);
-  const rows = [...open, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)];
+  const seen = new Set();
+  const rows = [...series, ...open, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)].filter((a) => !seen.has(a.id) && seen.add(a.id));
   return rows.sort((a, b) => (Number(b.overdue) - Number(a.overdue)) || String(a.due_date || '9').localeCompare(String(b.due_date || '9')) || a.number - b.number);
 }
 
@@ -396,7 +402,7 @@ export async function renderMeeting(id) {
   const reload = () => renderMeeting(id);
   live(['meetings', 'agenda_items', 'attendance', 'decisions', 'actions', 'action_updates', 'meeting_guests', 'email_requests', 'kpi_values', 'sap_values'], reload);
   bindActionCards($app, reload);
-  document.getElementById('addAct')?.addEventListener('click', () => actionDialog({ projectId: m.project_id, meetingId: m.id, blocIds: meetingBlocs(m), onSaved: reload }));
+  document.getElementById('addAct')?.addEventListener('click', () => actionDialog({ projectId: m.project_id, meetingId: m.id, seriesId: m.series_id, blocIds: meetingBlocs(m), onSaved: reload }));
   const mb = document.getElementById('minBtn'), mm = document.getElementById('minMenu');
   mb.onclick = (e) => { e.stopPropagation(); mm.hidden = !mm.hidden; mb.setAttribute('aria-expanded', String(!mm.hidden)); if (!mm.hidden) document.addEventListener('click', () => { mm.hidden = true; }, { once: true }); };
   mm.querySelectorAll('[data-fmt]').forEach((b) => (b.onclick = () => { mm.hidden = true; busy(mb, async () => { const fresh = await loadMeeting(id); await exportMinutes({ ...fresh, followup: await loadFollowup(fresh.m) }, b.dataset.fmt); }, t('preparing')); }));
@@ -671,7 +677,7 @@ export async function renderRun(id) {
     $app.querySelectorAll('[data-linked]').forEach((b) => (b.onclick = (e) => {
       e.stopPropagation();
       const a = followup.find((x) => x.id === b.dataset.linked);
-      actionDialog({ projectId: data.m.project_id, meetingId: id, agendaItemId: current, onSaved: refresh, blocIds: a.bloc_ids?.length ? a.bloc_ids : meetingBlocs(data.m),
+      actionDialog({ projectId: data.m.project_id, meetingId: id, seriesId: data.m.series_id, agendaItemId: current, onSaved: refresh, blocIds: a.bloc_ids?.length ? a.bloc_ids : meetingBlocs(data.m),
         prefill: { description: `${t('followOn', { r: a.ref })} `, owner_id: a.owner_id, equipment: a.equipment, priority: a.priority } });
     }));
     $app.querySelectorAll('[data-fu]').forEach((c) => c.addEventListener('click', () => { focusIdx = Number(c.dataset.idx); markFocus(); }));
@@ -692,7 +698,7 @@ export async function renderRun(id) {
         if (error) { setSaved(t('notSaved')); fail(error); } else { it.notes = notes.value; setSaved(); }
       }, 700);
     };
-    document.getElementById('runAddAct').onclick = () => actionDialog({ projectId: data.m.project_id, meetingId: id, agendaItemId: it.id, blocIds: meetingBlocs(data.m), onSaved: refresh });
+    document.getElementById('runAddAct').onclick = () => actionDialog({ projectId: data.m.project_id, meetingId: id, seriesId: data.m.series_id, agendaItemId: it.id, blocIds: meetingBlocs(data.m), onSaved: refresh });
     const df = document.getElementById('decForm');
     df.onsubmit = (e) => {
       e.preventDefault();

@@ -158,6 +158,9 @@ Object.assign(T.en, {
   // blocs, JPH level, SAP KPIs
   jphLevel: 'JPH level', jphLevelOption: 'JPH level (all projects and blocs)', jphLevelHint: 'Followed up in every project and every meeting.',
   jphAllProjects: 'All projects (JPH level)', jphRoleHint: 'A JPH role gives the same role in every project, including future ones, and at JPH level. A role set for a project takes priority in that project.',
+  noSeriesAction: 'No series', actionSeriesHint: 'The meeting series that follows this action up. Without a series, every meeting of its project / bloc follows it up.',
+  groupList: 'Group by', grp_series: 'Series', grp_project: 'Project', grp_owner: 'Owner', grp_none: 'No grouping', nOpen: '{n} open', nLate: '{n} late',
+  actImpSeriesHint: 'The series whose meetings will follow these actions up (create it first in Meetings › Series).',
   actImpTitle: 'Import actions', actImpHelp: 'Excel action tracker, one row per action. Recognised columns: action / description, owner ("Action by"), due date, status (Open, Closed, Cancelled, Stand By…), closing date, meeting date, MOM ref, remarks, priority, equipment. Owners are matched to accounts by name; others are kept as text. Each action keeps its meeting date and closing date. Nothing is saved before you click Import.',
   actImpFound: '{n} action(s) on sheet "{s}"', actImpDup: 'already in the app (skipped)', actImpDupShort: 'Already imported', actImpOwners: '{n} owner(s)', actImpOwnersMatched: '{n} matched to an account',
   actImpInFile: 'In the file', actImpAsText: 'kept as text', actImpRaised: 'Raised', actImpRun: 'Import {n} action(s)', actImpNoRows: 'No actions found: the file needs a header row with an "Action" or "Description" column.',
@@ -374,6 +377,9 @@ Object.assign(T.fr, {
   // blocs, niveau JPH, KPI SAP
   jphLevel: 'Niveau JPH', jphLevelOption: 'Niveau JPH (tous projets et blocs)', jphLevelHint: 'Suivie dans tous les projets et toutes les réunions.',
   jphAllProjects: 'Tous les projets (niveau JPH)', jphRoleHint: "Un rôle JPH donne le même rôle dans tous les projets, y compris les futurs, et au niveau JPH. Un rôle défini pour un projet est prioritaire dans ce projet.",
+  noSeriesAction: 'Sans série', actionSeriesHint: "La série de réunions qui suit cette action. Sans série, toutes les réunions de son projet / bloc la suivent.",
+  groupList: 'Regrouper par', grp_series: 'Série', grp_project: 'Projet', grp_owner: 'Responsable', grp_none: 'Sans regroupement', nOpen: '{n} ouverte(s)', nLate: '{n} en retard',
+  actImpSeriesHint: "La série dont les réunions suivront ces actions (créez-la d'abord dans Réunions › Séries).",
   actImpTitle: 'Importer des actions', actImpHelp: "Suivi d'actions Excel, une ligne par action. Colonnes reconnues : action / description, responsable (« Action by »), échéance, statut (Open, Closed, Cancelled, Stand By…), date de clôture, date de réunion, réf. CR, remarques, priorité, équipement. Les responsables sont rapprochés des comptes par leur nom ; les autres sont gardés en texte. Chaque action garde sa date de réunion et sa date de clôture. Rien n'est enregistré avant de cliquer sur Importer.",
   actImpFound: '{n} action(s) sur la feuille « {s} »', actImpDup: "déjà dans l'application (ignorées)", actImpDupShort: 'Déjà importée', actImpOwners: '{n} responsable(s)', actImpOwnersMatched: '{n} rapproché(s) d’un compte',
   actImpInFile: 'Dans le fichier', actImpAsText: 'gardé en texte', actImpRaised: 'Ouverte', actImpRun: 'Importer {n} action(s)', actImpNoRows: "Aucune action trouvée : le fichier doit avoir une ligne d'en-tête avec une colonne « Action » ou « Description ».",

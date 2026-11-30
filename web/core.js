@@ -9,7 +9,7 @@ export const $app = document.getElementById('app');
 
 export const state = {
   session: null, profile: null, settings: null,
-  projects: [], memberships: [], people: {}, blocs: [], groups: [], groupMembers: [],
+  projects: [], memberships: [], people: {}, blocs: [], groups: [], groupMembers: [], series: [],
   projectFilter: null,
 };
 
@@ -190,6 +190,16 @@ export function bindGroupChips(root) {
     boxes.forEach((c) => { c.checked = on; c.dispatchEvent(new Event('change', { bubbles: true })); });
   })));
 }
+// ───────── Meeting series (actions belong to one) ─────────
+export async function refreshSeries() {
+  const { data, error } = await sb.from('meeting_series').select('id, name, project_id, active').order('name');
+  if (!error) state.series = data || [];
+  return state.series;
+}
+export const seriesName = (id) => state.series.find((s) => s.id === id)?.name || '';
+export const seriesLabel = (s) => `${projectById(s.project_id)?.code || ''} · ${s.name}`;
+// Series an action of this project can belong to: the project's own series and the JPH-level ones.
+export const seriesFor = (projectId) => state.series.filter((s) => s.active !== false && (s.project_id === projectId || isGlobal(s.project_id)));
 export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
 // Projects a meeting / series can be organised for: the managed projects, plus the JPH level (administrators).
 // New meetings and series: chairs and administrators (JPH level: administrators).

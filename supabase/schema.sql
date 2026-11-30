@@ -1498,6 +1498,72 @@ begin
   return new;
 end $$;
 
+-- ───────────────────────── Build 20: actions belong to a meeting series ─────────────────────────
+-- A meeting follows up the open actions of its own series (plus actions without a series, by project / bloc as before).
+alter table public.actions add column if not exists series_id int references public.meeting_series(id) on delete set null;
+create index if not exists actions_series on public.actions (series_id);
+update public.actions a set series_id = m.series_id from public.meetings m
+  where a.meeting_id = m.id and a.series_id is null and m.series_id is not null;
+-- Raised in a meeting without a series given: the meeting's series.
+create or replace function public.actions_series_default() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.series_id is null and new.meeting_id is not null then
+    select series_id into new.series_id from meetings where id = new.meeting_id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists actions_series_default on public.actions;
+create trigger actions_series_default before insert on public.actions for each row execute function public.actions_series_default();
+
+drop view if exists public.actions_view;
+create view public.actions_view with (security_invoker = true) as
+  select a.*,
+    p.code as project_code, p.name as project_name, p.is_global,
+    (select string_agg(b.name, ', ' order by b.position, b.id) from public.blocs b where b.id = any(a.bloc_ids)) as bloc_names,
+    coalesce(o.full_name, nullif(a.owner_text, '')) as owner_name,
+    m.title as meeting_title, m.starts_at as meeting_date,
+    s.name as series_name,
+    (a.status in ('open','in_progress','waiting') and a.due_date is not null
+       and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
+  from public.actions a
+  join public.projects p on p.id = a.project_id
+  left join public.profiles o on o.id = a.owner_id
+  left join public.meetings m on m.id = a.meeting_id
+  left join public.meeting_series s on s.id = a.series_id;
+grant select on public.actions_view to authenticated, service_role;
+
+-- Meeting owners may review the actions their meeting follows up: also those of its series.
+create or replace function public.update_action_status(
+  p_action uuid, p_status text, p_due date, p_comment text default '', p_meeting uuid default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare a public.actions; v_owner boolean;
+begin
+  select * into a from public.actions where id = p_action;
+  if not found or a.project_id not in (select public.my_project_ids()) then raise exception 'NOT_ALLOWED'; end if;
+  v_owner := p_meeting is not null and public.is_meeting_owner(p_meeting) and exists (
+    select 1 from meetings m join projects mp on mp.id = m.project_id join projects ap on ap.id = a.project_id
+    where m.id = p_meeting and ((m.series_id is not null and a.series_id = m.series_id)
+      or a.project_id = m.project_id or ap.is_global or (mp.is_global and a.bloc_ids && m.bloc_ids)));
+  if not (public.can_manage(a.project_id) or a.owner_id = auth.uid() or v_owner) then raise exception 'NOT_ALLOWED'; end if;
+  if a.status is distinct from p_status or a.due_date is distinct from p_due then
+    perform set_config('app.meeting_id', coalesce(p_meeting::text, ''), true);
+    perform set_config('app.comment', coalesce(p_comment, ''), true);
+    perform set_config('app.meeting_owner', case when v_owner then '1' else '' end, true);
+    update public.actions set status = p_status, due_date = p_due,
+      closed_meeting_id = case when p_status in ('done','cancelled') then p_meeting end
+    where id = p_action;
+    perform set_config('app.meeting_id', '', true);
+    perform set_config('app.comment', '', true);
+    perform set_config('app.meeting_owner', '', true);
+  else
+    insert into public.action_updates (action_id, meeting_id, comment) values (p_action, p_meeting, coalesce(p_comment, ''));
+  end if;
+end $$;
+revoke execute on function public.update_action_status(uuid,text,date,text,uuid) from public, anon;
+grant execute on function public.update_action_status(uuid,text,date,text,uuid) to authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 
