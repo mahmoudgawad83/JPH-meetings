@@ -1396,6 +1396,23 @@ end $$;
 revoke execute on function public.update_action_status(uuid,text,date,text,uuid) from public, anon;
 grant execute on function public.update_action_status(uuid,text,date,text,uuid) to authenticated;
 
+-- ───────────────────────── Build 16: KPI access and KPIs per meeting ─────────────────────────
+-- "Can see KPIs" (Admin › Users): the KPI page and the KPI sections of the dashboard. Everyone sees KPIs in meetings.
+alter table public.profiles add column if not exists can_see_kpis boolean not null default false;
+create or replace function public.admin_set_kpi_access(p_user uuid, p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'NOT_ALLOWED'; end if;
+  update public.profiles set can_see_kpis = coalesce(p_on, false) where id = p_user;
+end $$;
+revoke execute on function public.admin_set_kpi_access(uuid, boolean) from public, anon;
+grant execute on function public.admin_set_kpi_access(uuid, boolean) to authenticated;
+-- KPIs shown in a meeting: kpi_ids = daily KPIs (null = all of the project), show_sap = SAP Performance & Quality.
+alter table public.meeting_series add column if not exists kpi_ids uuid[];
+alter table public.meeting_series add column if not exists show_sap boolean not null default true;
+alter table public.meetings add column if not exists kpi_ids uuid[];
+alter table public.meetings add column if not exists show_sap boolean not null default true;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

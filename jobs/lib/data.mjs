@@ -33,7 +33,8 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   // KPIs of the meeting day (in the site's time zone), per bloc when the meeting covers several
   const day = zonedParts(new Date(m.starts_at), tz).ymd;
   const hasKpi = agenda.some((x) => x.is_kpi);
-  const rawKpis = hasKpi ? must(await sb.from('project_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position')) : [];
+  const rawKpis = hasKpi ? must(await sb.from('project_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position'))
+    .filter((k) => !m.kpi_ids || m.kpi_ids.includes(k.id)) : []; // the KPIs chosen for this meeting
   const rawValues = rawKpis.length ? must(await sb.from('kpi_values').select('*').in('kpi_id', rawKpis.map((k) => k.id)).eq('day', day)) : [];
   let kpis = rawKpis, kpiValues = rawValues.filter((v) => !blocs[0] || v.bloc_id === blocs[0].id);
   if (blocs.length > 1) {
@@ -45,7 +46,7 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   }
   // SAP PM figures per bloc
   let sap = [];
-  if (hasKpi) {
+  if (hasKpi && m.show_sap !== false) {
     const sk = must(await sb.from('sap_kpis').select('*').eq('project_id', m.project_id).eq('active', true).order('position'));
     const from = new Date(`${day}T12:00:00Z`); from.setUTCDate(from.getUTCDate() - 7);
     const sv = sk.length && blocs.length ? must(await sb.from('sap_values').select('*').in('sap_kpi_id', sk.map((k) => k.id)).in('bloc_id', blocs.map((b) => b.id)).gte('day', from.toISOString().slice(0, 10)).lte('day', day)) : [];

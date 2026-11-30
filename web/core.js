@@ -144,6 +144,8 @@ export function validate(form, rules) {
 
 // ───────── Access ─────────
 export const isAdmin = () => state.profile?.role === 'admin';
+// KPI page and dashboard KPI sections: administrators and people ticked in Admin › Users (KPIs stay visible in meetings).
+export const canSeeKpis = () => isAdmin() || Boolean(state.profile?.can_see_kpis);
 export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role || null);
 export const canManage = (projectId) => ['admin', 'chair', 'planner'].includes(myRole(projectId));
 export const activeProjects = () => state.projects.filter((p) => p.active && !p.is_global);
@@ -209,7 +211,7 @@ function navItems() {
     ['dashboard', '#/', 'dashboard', t('dashboard')],
     ['meetings', '#/meetings', 'calendar', t('meetings')],
     ['actions', '#/actions', 'actions', t('actions')],
-    ['kpis', '#/kpis', 'chart', t('kpis')],
+    ...(canSeeKpis() ? [['kpis', '#/kpis', 'chart', t('kpis')]] : []),
     ...(isAdmin() ? [['admin', '#/admin', 'shield', t('admin')]] : []),
   ];
 }

@@ -130,9 +130,9 @@ export async function kpiGrids(box, opts) {
   for (const b of ids) res = await kpiGrid(box.querySelector(`[data-bloc-grid="${b}"]`), { ...opts, blocId: b });
   return res;
 }
-// opts: { projectId, blocId, day, meetingId, editable, big, onSaved }
+// opts: { projectId, blocId, day, meetingId, kpiIds, editable, big, onSaved }
 export async function kpiGrid(box, opts) {
-  const kpis = await loadKpis(opts.projectId);
+  const kpis = (await loadKpis(opts.projectId)).filter((k) => !opts.kpiIds || opts.kpiIds.includes(k.id)); // kpiIds: the meeting's choice
   if (!kpis.length) {
     box.innerHTML = `<div class="card flat empty">${icon('chart')}<p>${esc(t('noKpis'))}</p>${canManage(opts.projectId) ? `<button class="btn" type="button" data-setup>${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}</div>`;
     box.querySelector('[data-setup]')?.addEventListener('click', () => kpiSetupDialog(opts.projectId, () => kpiGrid(box, opts)));

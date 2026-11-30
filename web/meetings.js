@@ -23,6 +23,24 @@ const blocLabel = (m) => (m.bloc_ids?.length && (isGlobal(m.project_id) || blocs
 const blocBox = (pid, selected) => (isGlobal(pid) ? jphBlocChecks(selected) : blocChecks(pid, selected));
 const blocsMissing = (pid, f) => !isGlobal(pid) && !readBlocs(f).length;
 const projectsForList = () => [...activeProjects(), ...(globalProject() ? [globalProject()] : [])];
+// KPIs a series / meeting shows: daily KPIs (kpi_ids null = all, also future ones) and the SAP figures.
+async function kpiPicker(box, projectId, kpiIds, showSap) {
+  if (!box) return;
+  if (isGlobal(projectId)) { box.innerHTML = ''; return; }
+  const kpis = await loadKpis(projectId);
+  const sapLinked = blocsOf(projectId).some((b) => b.sap_entity);
+  box.innerHTML = `<fieldset class="bloc-box"><legend>${esc(t('meetingKpis'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('meetingKpisHint'))}</p>
+    <div class="check-grid">${sapLinked ? `<label class="check small"><input type="checkbox" name="show_sap" ${showSap !== false ? 'checked' : ''}><span><strong>${esc(t('showSapFigures'))}</strong></span></label>` : ''}
+    ${kpis.map((k) => `<label class="check small"><input type="checkbox" name="kpi_pick" value="${k.id}" ${!kpiIds || kpiIds.includes(k.id) ? 'checked' : ''}><span>${esc(k.name)}</span></label>`).join('')}</div>
+    ${kpis.length ? '' : `<p class="small muted">${esc(t('noDailyKpis'))}</p>`}</fieldset>`;
+}
+function readKpiPick(box) {
+  if (!box || !box.querySelector('fieldset')) return {};
+  const all = [...box.querySelectorAll('[name=kpi_pick]')], on = all.filter((x) => x.checked).map((x) => x.value);
+  const sap = box.querySelector('[name=show_sap]');
+  return { kpi_ids: on.length === all.length ? null : on, show_sap: sap ? sap.checked : true };
+}
+const isSafetyLine = (title) => /\b(hse|safety|s[ée]curit[ée])\b/i.test(title || '');
 
 // ───────── Meetings list ─────────
 export async function renderMeetings(params) {
@@ -66,19 +84,29 @@ export async function renderMeetings(params) {
 
 // ───────── New meeting ─────────
 // Creates the meeting, its agenda (follow-up first, then the series template), usual attendees and guests.
-async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective, bloc_ids }) {
+async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective, bloc_ids, kpi_ids, show_sap }) {
   const m = await q(sb.from('meetings').insert({
     project_id, series_id: series?.id || null, title, starts_at, location, chair_id, prepared_by: chair_id,
     bloc_ids: bloc_ids ?? series?.bloc_ids ?? [], owner_ids: series?.owner_ids || [],
+    kpi_ids: kpi_ids !== undefined ? kpi_ids : series?.kpi_ids ?? null, show_sap: show_sap ?? series?.show_sap ?? true,
     objective: objective ?? series?.default_objective ?? '',
   }).select('*').single());
   const lang = series?.language || getLang();
   // Every row must carry the same fields: in a multi-row insert Supabase sets a missing field to null, not its default.
   // "KPIs of the day" when the project has daily KPIs or its blocs are linked to the SAP KPI file.
-  const withKpis = (series?.include_kpis ?? true) && ((await loadKpis(project_id)).length > 0 || blocsOf(project_id).some((b) => b.sap_entity));
-  const items = [{ meeting_id: m.id, position: 0, title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 },
-    ...(withKpis ? [{ meeting_id: m.id, position: 1, title: t('kpiItem', {}, lang), is_followup: false, is_kpi: true, duration_min: 5 }] : []),
-    ...(series?.agenda_template || []).map((it, i) => ({ meeting_id: m.id, position: i + 2, title: it.title, is_followup: false, is_kpi: false, duration_min: it.duration_min ?? null }))];
+  const dailyKpis = (await loadKpis(project_id)).filter((k) => !m.kpi_ids || m.kpi_ids.includes(k.id));
+  const withKpis = (series?.include_kpis ?? true) && (dailyKpis.length > 0 || (m.show_sap !== false && blocsOf(project_id).some((b) => b.sap_entity)));
+  // With KPIs: 1. HSE & Safety moment, 2. KPIs of the day, 3. follow-up, then the series agenda (its own safety line is not repeated).
+  // Without: follow-up first, then the series agenda.
+  const tpl = (series?.agenda_template || []).filter((it) => !withKpis || !isSafetyLine(it.title));
+  const safetyTpl = withKpis ? (series?.agenda_template || []).find((it) => isSafetyLine(it.title)) : null;
+  const head = withKpis
+    ? [{ title: safetyTpl?.title || t('hseItem', {}, lang), is_followup: false, is_kpi: false, duration_min: safetyTpl?.duration_min ?? 5 },
+      { title: t('kpiItem', {}, lang), is_followup: false, is_kpi: true, duration_min: 5 },
+      { title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 }]
+    : [{ title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 }];
+  const items = [...head, ...tpl.map((it) => ({ title: it.title, is_followup: false, is_kpi: false, duration_min: it.duration_min ?? null }))]
+    .map((it, i) => ({ meeting_id: m.id, position: i, ...it }));
   await q(sb.from('agenda_items').insert(items).select('id'));
   const att = [...new Set(series?.default_attendees || [])].map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }));
   if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
@@ -195,10 +223,14 @@ async function seriesDialog(s) {
     <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
     <label class="check"><input type="checkbox" name="include_kpis" ${s?.include_kpis ?? true ? 'checked' : ''}><span>${esc(t('includeKpis'))}</span></label>
+    <div id="kpiPick"></div>
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
+    el.include_kpis.addEventListener('change', syncKpi);
+    kpiPicker(d.querySelector('#kpiPick'), pid, s?.kpi_ids ?? null, s?.show_sap ?? true).then(syncKpi).catch(fail);
     const emails = () => el.ext.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
     f.onsubmit = (e) => {
       e.preventDefault();
@@ -216,7 +248,7 @@ async function seriesDialog(s) {
           owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value),
           external_recipients: emails().map((email) => ({ email })),
           default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked,
-          bloc_ids: readBlocs(f),
+          bloc_ids: readBlocs(f), ...readKpiPick(d.querySelector('#kpiPick')),
         };
         if (s) { row.active = el.active.checked; await q(sb.from('meeting_series').update(row).eq('id', s.id).select('id')); }
         else await q(sb.from('meeting_series').insert({ ...row, project_id: pid }).select('id'));
@@ -241,10 +273,10 @@ async function loadMeeting(id) {
   // KPIs of the meeting day (for the minutes)
   const day = isoDate(new Date(m.starts_at));
   const blocs = meetingBlocs(m).map((id) => blocsOf(m.project_id, true).find((b) => b.id === id)).filter(Boolean);
-  const rawKpis = agenda.some((x) => x.is_kpi) ? await loadKpis(m.project_id) : [];
+  const rawKpis = agenda.some((x) => x.is_kpi) ? (await loadKpis(m.project_id)).filter((k) => !m.kpi_ids || m.kpi_ids.includes(k.id)) : [];
   const rawValues = rawKpis.length ? await q(sb.from('kpi_values').select('*').in('kpi_id', rawKpis.map((k) => k.id)).eq('day', day)) : [];
   const { kpis, kpiValues } = expandKpisForBlocs(rawKpis, rawValues, blocs);
-  const sap = agenda.some((x) => x.is_kpi) ? await sapPanel(null, { projectId: m.project_id, blocIds: blocs.map((b) => b.id), day, dataOnly: true }).catch(() => []) : [];
+  const sap = agenda.some((x) => x.is_kpi) && m.show_sap !== false ? await sapPanel(null, { projectId: m.project_id, blocIds: blocs.map((b) => b.id), day, dataOnly: true }).catch(() => []) : [];
   return { m, agenda, attendance, decisions, raised, reviews, guests, series, kpis, kpiValues, sap, blocs, blocLabel: blocLabel(m), project: projectById(m.project_id) };
 }
 // Open actions to follow up: everything open in the project not raised in this meeting,
@@ -476,18 +508,20 @@ function editMeetingDialog(m, members, onSaved) {
       <label class="field"><span class="lbl">${esc(t('chair'))}</span><select class="input" name="chair_id">${members.map((p) => `<option value="${p.id}" ${p.id === m.chair_id ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}${members.some((p) => p.id === m.chair_id) || !m.chair_id ? '' : `<option value="${m.chair_id}" selected>${esc(personName(m.chair_id))}</option>`}</select></label>
     </div>
     <div>${blocBox(m.project_id, meetingBlocs(m))}</div>
+    <div id="kpiPickM"></div>
     <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p><div class="check-grid">${[...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()]
       .map((p) => `<label class="check small"><input type="checkbox" name="own" value="${p.id}" ${(m.owner_ids || []).includes(p.id) ? 'checked' : ''}><span>${esc(p.full_name || p.username)}</span></label>`).join('')}</div></fieldset>
     <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
     <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
+    q(sb.from('agenda_items').select('id').eq('meeting_id', m.id).eq('is_kpi', true)).then((r) => (r.length ? kpiPicker(d.querySelector('#kpiPickM'), m.project_id, m.kpi_ids ?? null, m.show_sap) : null)).catch(fail);
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
       if (blocsMissing(m.project_id, f)) return toast(t('BLOC_REQUIRED'), true);
       busy(f.querySelector('[type=submit]'), async () => {
-        await q(sb.from('meetings').update({ owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value), bloc_ids: readBlocs(f), title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value, prepared_by: el.prepared_by.value || null, objective: el.objective.value.trim() }).eq('id', m.id).select('id'));
+        await q(sb.from('meetings').update({ ...readKpiPick(d.querySelector('#kpiPickM')), owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value), bloc_ids: readBlocs(f), title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value, prepared_by: el.prepared_by.value || null, objective: el.objective.value.trim() }).eq('id', m.id).select('id'));
         d.close(); toast(t('saved')); onSaved();
       });
     };
@@ -643,8 +677,8 @@ export async function renderRun(id) {
     if (it.is_kpi) {
       const box = document.getElementById('kpiRun'), day = isoDate(new Date(data.m.starts_at));
       box.innerHTML = '<div id="sapRun"></div><div id="kpiRunGrid"></div>';
-      sapPanel(document.getElementById('sapRun'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, big: true }).catch(fail);
-      kpiGrids(document.getElementById('kpiRunGrid'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, meetingId: id, editable: canWrite, big: true, onSaved: () => setSaved() }).catch(fail);
+      if (data.m.show_sap !== false) sapPanel(document.getElementById('sapRun'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, big: true }).catch(fail);
+      if (!data.m.kpi_ids || data.m.kpi_ids.length) kpiGrids(document.getElementById('kpiRunGrid'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, meetingId: id, kpiIds: data.m.kpi_ids, editable: canWrite, big: true, onSaved: () => setSaved() }).catch(fail);
     }
     if (!canWrite) return;
     const notes = document.getElementById('notes');

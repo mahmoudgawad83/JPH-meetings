@@ -152,6 +152,8 @@ Object.assign(T.en, {
   mailResetIgnore: 'If you did not ask for it, ignore this e-mail: your password does not change.',
   // blocs, JPH level, SAP KPIs
   jphLevel: 'JPH level', jphLevelOption: 'JPH level (all projects and blocs)', jphLevelHint: 'Followed up in every project and every meeting.',
+  canSeeKpis: 'Can see KPIs (KPI page and dashboard)', canSeeKpisHint: 'Everyone sees the KPIs of their meetings. Ticked people (and administrators) also get the KPIs page and the KPI sections of the dashboard.',
+  hseItem: 'HSE & Safety moment', meetingKpis: 'KPIs shown in this meeting', meetingKpisHint: 'Untick the KPIs this meeting does not review.', showSapFigures: 'SAP Performance & Quality figures', noDailyKpis: 'This project has no daily KPIs yet.',
   owners: 'Owners', usualOwners: 'Usual owners', ownersHint: 'Owners edit the meeting, invite people, start it, run it and close it. The chair and the person who created the meeting are always owners.',
   followMeeting: 'Follow the meeting', onlyOwnersStart: 'Only the owners of this meeting can start it.', noteTaker: 'Notes only', viewOnly: 'Following (read only)',
   NOT_OWNER: 'Only the owners of this meeting can do this.',
@@ -352,6 +354,8 @@ Object.assign(T.fr, {
   mailResetIgnore: "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.",
   // blocs, niveau JPH, KPI SAP
   jphLevel: 'Niveau JPH', jphLevelOption: 'Niveau JPH (tous projets et blocs)', jphLevelHint: 'Suivie dans tous les projets et toutes les réunions.',
+  canSeeKpis: 'Peut voir les KPI (page KPI et tableau de bord)', canSeeKpisHint: 'Chacun voit les KPI de ses réunions. Les personnes cochées (et les administrateurs) ont aussi la page KPI et les KPI du tableau de bord.',
+  hseItem: 'HSE & moment sécurité', meetingKpis: 'KPI présentés dans cette réunion', meetingKpisHint: 'Décochez les KPI que cette réunion ne passe pas en revue.', showSapFigures: 'Chiffres SAP Performance & Qualité', noDailyKpis: "Ce projet n'a pas encore de KPI quotidiens.",
   owners: 'Responsables', usualOwners: 'Responsables habituels', ownersHint: "Les responsables modifient la réunion, invitent les participants, la démarrent, l'animent et la clôturent. L'animateur et la personne qui a créé la réunion sont toujours responsables.",
   followMeeting: 'Suivre la réunion', onlyOwnersStart: 'Seuls les responsables de cette réunion peuvent la démarrer.', noteTaker: 'Prise de notes', viewOnly: 'Suivi (lecture seule)',
   NOT_OWNER: 'Seuls les responsables de cette réunion peuvent faire cela.',

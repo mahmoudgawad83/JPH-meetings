@@ -3,7 +3,7 @@ import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
   fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
-  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, canSeeKpis, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
 import { importUsersDialog, exportUsers } from './users-import.js';
@@ -21,7 +21,7 @@ async function loadContext() {
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
     sb.from('project_members').select('*').eq('user_id', uid),
-    sb.from('profiles').select('id, username, full_name, role, active, email, language, company, phone'),
+    sb.from('profiles').select('id, username, full_name, role, active, email, language, company, phone, can_see_kpis'),
     sb.from('blocs').select('*').order('position').order('id'),
   ]);
   const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes].find((r) => r.error)?.error;
@@ -71,7 +71,7 @@ async function route() {
     if (page === 'meeting' && sub) return await renderMeeting(sub);
     if (page === 'run' && sub) return await renderRun(sub);
     if (page === 'actions') return await renderActions(params, path === lastPath);
-    if (page === 'kpis') return await renderKpis(params);
+    if (page === 'kpis') { if (!canSeeKpis()) { location.hash = '#/'; return; } return await renderKpis(params); }
     if (page === 'me') return renderMe();
     if (page === 'admin' && isAdmin()) return await renderAdmin(sub || 'projects');
     return await renderDashboard();
@@ -258,6 +258,7 @@ async function renderDashboard() {
     : `<div class="card flat empty small">${icon('calendar')}<p>${esc(t('noUpcoming'))}</p></div>`;
   live(['actions', 'meetings', 'kpi_values', 'project_kpis', 'sap_values', 'sap_kpis'], renderDashboard);
   await kpis;
+  if (!canSeeKpis()) { document.getElementById('dashCharts')?.remove(); return; }
   await dashboardSap(document.getElementById('dashSap'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
   await dashboardKpis(document.getElementById('dashKpis'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
   await dashboardCharts(document.getElementById('dashCharts'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
@@ -433,6 +434,7 @@ async function adminUsers(pane) {
       <span class="grow"><strong>${esc(u.full_name || u.username)}</strong> <span class="small muted">${esc(u.username)}</span>
         <span class="row wrap small" style="margin-top:4px">${u.role === 'admin' ? `<span class="badge admin">${icon('shield')}${esc(t('roleAdmin'))}</span>` : ''}
         ${rolesOf(u.id).map((m) => `<span class="badge">${esc(code(m.project_id))} · ${esc(roleName[m.role])}</span>`).join('')}
+        ${u.can_see_kpis && u.role !== 'admin' ? `<span class="badge">${icon('chart')}${esc(t('kpis'))}</span>` : ''}
         ${u.active ? '' : `<span class="badge off">${esc(t('inactive'))}</span>`}</span></span>
       <span class="small muted" style="white-space:nowrap">${esc(t('edit'))}</span></button>`).join('') : `<p class="muted">${esc(t('noResults'))}</p>`;
     pane.querySelectorAll('[data-user]').forEach((b) => (b.onclick = () => userDialog(users.find((u) => u.id === b.dataset.user), rolesOf(b.dataset.user), pane)));
@@ -473,6 +475,8 @@ function userDialog(u, roles, pane) {
     <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="send_login" ${u ? '' : 'checked'}><span>${esc(t(u ? 'sendTempByEmail' : 'sendWelcome'))}</span></label>
     <p class="small muted" id="sendHint"></p>
     ${u ? `<label class="check" style="margin-top:var(--s4)"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} ${self ? 'disabled' : ''}><span>${esc(t('active'))}</span></label>` : ''}
+    <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="can_see_kpis" ${u?.can_see_kpis ? 'checked' : ''}><span>${esc(t('canSeeKpis'))}</span></label>
+    <p class="small muted">${esc(t('canSeeKpisHint'))}</p>
     <fieldset style="margin-top:var(--s5)"><legend>${esc(t('projectMembership'))}</legend>
       <p class="small muted" style="margin-bottom:var(--s3)">${esc(t('roleHelp'))}</p>
       <div class="member-grid">${state.projects.filter((p) => !p.is_global).map((p) => `<div class="row"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.name)}</span></span>
@@ -526,6 +530,7 @@ function userDialog(u, roles, pane) {
           uid = data;
         }
         { const r = await sb.rpc('admin_set_contact', { p_user: uid, p_company: el.company.value.trim(), p_phone: el.phone.value.trim() }); if (r.error) throw r.error; }
+        if (Boolean(u?.can_see_kpis) !== el.can_see_kpis.checked) { const r = await sb.rpc('admin_set_kpi_access', { p_user: uid, p_on: el.can_see_kpis.checked }); if (r.error) throw r.error; }
         // A password set here is temporary: the user changes it at the next sign-in (except your own).
         // Project roles: only write what changed.
         const wanted = [...f.querySelectorAll('[data-project]')].map((s) => ({ project_id: Number(s.dataset.project), role: s.value }));
