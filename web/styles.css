@@ -814,3 +814,15 @@ html[data-look="corporate"] .shell:not(.side-collapsed) .side-head .brand-name,
 html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font-size: 12px; letter-spacing: -0.1px; }
 .page-head p.muted .icon { width: 16px; height: 16px; vertical-align: -3px; }
 @media (max-width: 759px) { .kpis .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+
+/* User groups (Admin › Users) */
+.user-group { border: 1px solid var(--border); border-radius: var(--r-sm, 8px); background: var(--surface, #fff); margin-bottom: var(--s3); }
+.user-group > summary { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); cursor: pointer; font-weight: 600; list-style: none; }
+.user-group > summary::-webkit-details-marker { display: none; }
+.user-group > summary::before { content: '▸'; color: var(--text-2); transition: transform .15s; }
+.user-group[open] > summary::before { transform: rotate(90deg); }
+.user-group > .user-list { padding: 0 var(--s2) var(--s2); }
+.badge.grp { background: #EEF7F4; color: #0F6B57; }
+.group-chips { margin: 0 0 var(--s2); align-items: center; }
+.group-chips .chip { cursor: pointer; }
+.grp-row { align-items: center; gap: var(--s2); }

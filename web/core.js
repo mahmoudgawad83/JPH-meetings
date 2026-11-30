@@ -9,7 +9,7 @@ export const $app = document.getElementById('app');
 
 export const state = {
   session: null, profile: null, settings: null,
-  projects: [], memberships: [], people: {}, blocs: [],
+  projects: [], memberships: [], people: {}, blocs: [], groups: [], groupMembers: [],
   projectFilter: null,
 };
 
@@ -173,6 +173,23 @@ export function blocChecks(projectId, selected = [], name = 'bloc') {
   return `<fieldset class="bloc-box"><legend>${esc(t('blocs'))}</legend><div class="chips">${list.map((b) => `<label class="chip check-chip"><input type="checkbox" name="${name}" value="${b.id}" ${selected.includes(b.id) ? 'checked' : ''}><span>${esc(b.name)}</span></label>`).join('')}</div></fieldset>`;
 }
 export const readBlocs = (root, name = 'bloc') => [...root.querySelectorAll(`[name=${name}]`)].filter((x) => x.type === 'hidden' || x.checked).map((x) => Number(x.value));
+// ───────── User groups (teams): no rights, only to organise people ─────────
+export const groupsOf = (uid) => state.groups.filter((g) => state.groupMembers.some((m) => m.group_id === g.id && m.user_id === uid));
+export const groupMemberIds = (gid) => state.groupMembers.filter((m) => m.group_id === gid).map((m) => m.user_id);
+// Chips above a list of person checkboxes (name = inputName): a click ticks the group's members shown in the list (again: unticks).
+export function groupChips(inputName) {
+  if (!state.groups.length) return '';
+  return `<div class="chips group-chips" data-for="${inputName}"><span class="small muted">${esc(t('addGroup'))}</span>${state.groups.map((g) => `<button type="button" class="chip" data-add-group="${g.id}">${icon('users')}${esc(g.name)}</button>`).join('')}</div>`;
+}
+export function bindGroupChips(root) {
+  root.querySelectorAll('.group-chips').forEach((box) => box.querySelectorAll('[data-add-group]').forEach((b) => (b.onclick = () => {
+    const ids = new Set(groupMemberIds(Number(b.dataset.addGroup)));
+    const boxes = [...root.querySelectorAll(`[name=${box.dataset.for}]`)].filter((c) => ids.has(c.value) && !c.disabled);
+    if (!boxes.length) return toast(t('groupNobodyHere'), true);
+    const on = !boxes.every((c) => c.checked);
+    boxes.forEach((c) => { c.checked = on; c.dispatchEvent(new Event('change', { bubbles: true })); });
+  })));
+}
 export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
 // Projects a meeting / series can be organised for: the managed projects, plus the JPH level (administrators).
 // New meetings and series: chairs and administrators (JPH level: administrators).

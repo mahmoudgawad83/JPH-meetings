@@ -4,7 +4,7 @@ import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, meetingProjects, canCreateMeeting, isMeetingOwner, canNoteMeeting, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
   fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
-  blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml,
+  blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml, groupChips, bindGroupChips,
 } from './core.js';
 import { sapPanel } from './sap.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
@@ -217,8 +217,8 @@ async function seriesDialog(s) {
     </div>
     <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="default_location" value="${esc(s?.default_location || '')}" placeholder="${esc(t('locationHint'))}"></label>
     <label class="field"><span class="lbl">${esc(t('agendaTemplate'))}</span><textarea class="input" name="tpl" rows="5" placeholder="${esc(t('agendaTemplatePh'))}">${esc(tplText)}</textarea><span class="hint">${esc(t('agendaTemplateHint'))}</span></label>
-    <fieldset><legend>${esc(t('defaultAttendees'))}</legend><div class="check-grid" id="attBox">${attChecks()}</div></fieldset>
-    <fieldset><legend>${esc(t('usualOwners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p><div class="check-grid" id="ownBox">${ownChecks()}</div></fieldset>
+    <fieldset><legend>${esc(t('defaultAttendees'))}</legend>${groupChips('att')}<div class="check-grid" id="attBox">${attChecks()}</div></fieldset>
+    <fieldset><legend>${esc(t('usualOwners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${groupChips('own')}<div class="check-grid" id="ownBox">${ownChecks()}</div></fieldset>
     <label class="field"><span class="lbl">${esc(t('defaultObjective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px">${esc(s?.default_objective || '')}</textarea></label>
     <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
@@ -228,6 +228,7 @@ async function seriesDialog(s) {
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
     el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    bindGroupChips(d);
     const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
     el.include_kpis.addEventListener('change', syncKpi);
     kpiPicker(d.querySelector('#kpiPick'), pid, s?.kpi_ids ?? null, s?.show_sap ?? true).then(syncKpi).catch(fail);
@@ -509,12 +510,13 @@ function editMeetingDialog(m, members, onSaved) {
     </div>
     <div>${blocBox(m.project_id, meetingBlocs(m))}</div>
     <div id="kpiPickM"></div>
-    <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p><div class="check-grid">${[...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()]
+    <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${groupChips('own')}<div class="check-grid">${[...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()]
       .map((p) => `<label class="check small"><input type="checkbox" name="own" value="${p.id}" ${(m.owner_ids || []).includes(p.id) ? 'checked' : ''}><span>${esc(p.full_name || p.username)}</span></label>`).join('')}</div></fieldset>
     <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
     <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
+    bindGroupChips(d);
     q(sb.from('agenda_items').select('id').eq('meeting_id', m.id).eq('is_kpi', true)).then((r) => (r.length ? kpiPicker(d.querySelector('#kpiPickM'), m.project_id, m.kpi_ids ?? null, m.show_sap) : null)).catch(fail);
     f.onsubmit = (e) => {
       e.preventDefault();

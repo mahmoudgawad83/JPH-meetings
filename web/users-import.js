@@ -22,7 +22,10 @@ const COLS = {
   company: ['company', 'company position', 'position', 'societe', 'entreprise', 'poste'],
   phone: ['phone', 'telephone', 'tel', 'mobile'],
   admin: ['admin', 'administrator', 'administrateur'],
+  groups: ['groups', 'group', 'groupes', 'groupe', 'teams', 'team', 'equipes', 'equipe'],
 };
+// "Planning, HSE" → names (comma or semicolon); "None" removes every group.
+const splitGroups = (txt) => String(txt || '').split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
 const ROLE = { chair: 'chair', animateur: 'chair', president: 'chair', planner: 'planner', planificateur: 'planner', member: 'member', membre: 'member' };
 const NONE = ['none', 'aucun', 'no', 'non', '-', '—', 'x'];
 // Project columns, then JPH (a JPH role = the same role in every project).
@@ -39,7 +42,8 @@ function styleHeader(ws, n) {
 // ───────── Export: the current users in the import format (also the template) ─────────
 export async function exportUsers() {
   await loadScript(EXCELJS);
-  const [users, members] = await Promise.all([q(sb.from('profiles').select('*').order('full_name')), q(sb.from('project_members').select('*'))]);
+  const [users, members, groups, gm] = await Promise.all([q(sb.from('profiles').select('*').order('full_name')), q(sb.from('project_members').select('*')),
+    q(sb.from('user_groups').select('*').order('position').order('name')).catch(() => []), q(sb.from('user_group_members').select('*')).catch(() => [])]);
   const projects = projectsForRoles();
   const roleLabel = { chair: 'Chair', planner: 'Planner', member: 'Member' };
   const wb = new window.ExcelJS.Workbook();
@@ -47,11 +51,11 @@ export async function exportUsers() {
   ws.columns = [
     { header: 'Username', key: 'username', width: 22 }, { header: 'Full name', key: 'full_name', width: 28 }, { header: 'E-mail', key: 'email', width: 32 },
     { header: 'Language', key: 'language', width: 10 }, { header: 'Company', key: 'company', width: 16 }, { header: 'Phone', key: 'phone', width: 18 },
-    { header: 'Admin', key: 'admin', width: 8 }, ...projects.map((p) => ({ header: p.code, key: `p${p.id}`, width: 11 })),
+    { header: 'Admin', key: 'admin', width: 8 }, ...projects.map((p) => ({ header: p.code, key: `p${p.id}`, width: 11 })), { header: 'Groups', key: 'groups', width: 34 },
   ];
-  styleHeader(ws, 7 + projects.length);
+  styleHeader(ws, 8 + projects.length);
   for (const u of users) {
-    ws.addRow({ username: u.username, full_name: u.full_name, email: u.email, language: u.language, company: u.company, phone: u.phone, admin: u.role === 'admin' ? 'yes' : '',
+    ws.addRow({ username: u.username, full_name: u.full_name, email: u.email, language: u.language, company: u.company, phone: u.phone, admin: u.role === 'admin' ? 'yes' : '', groups: groups.filter((g) => gm.some((m) => m.group_id === g.id && m.user_id === u.id)).map((g) => g.name).join(', '),
       ...Object.fromEntries(projects.map((p) => [`p${p.id}`, roleLabel[members.find((m) => m.user_id === u.id && m.project_id === p.id)?.role] || ''])) });
   }
   const roleList = '"Chair,Planner,Member,None"';
@@ -107,6 +111,10 @@ function parseUsers(wb, existing) {
       else if (ROLE[v]) rec.roles[pid] = ROLE[v];
       else rec.problems.push(t('impBadRole', { v: cellText(row.getCell(ci)), p: projects.find((x) => x.id === Number(pid))?.code }));
     }
+    if (map.groups) {
+      const raw = cellText(row.getCell(map.groups)).trim();
+      if (raw) rec.groups = NONE.includes(norm(raw)) ? [] : splitGroups(raw);
+    }
     if (rec.email && !EMAIL_RE.test(rec.email)) rec.problems.push(t('badEmail'));
     const known = (rec.email && byEmail.get(rec.email)) || (rec.full_name && byFull.get(fullKey(rec.full_name)));
     if (known && (!rec.username || !byName.has(rec.username)) && known.username !== rec.username) {
@@ -159,7 +167,7 @@ export function importUsersDialog(onDone) {
         <label class="check"><input type="checkbox" name="update" ${f.elements.update?.checked ? 'checked' : ''}><span>${esc(t('impUpdate'))}</span></label>
         <div class="table-wrap" style="max-height:340px;overflow:auto"><table class="table"><thead><tr><th>#</th><th>${esc(t('username'))}</th><th>${esc(t('fullName'))}</th><th>${esc(t('email'))}</th><th>${esc(t('impRoles'))}</th><th>${esc(t('impAction'))}</th></tr></thead><tbody>
         ${rows.map((r) => `<tr><td class="num small">${r.line}</td><td class="nowrap"><b>${esc(r.username)}</b>${r.derived ? ` <span class="small muted">(${esc(t('impDerived'))})</span>` : ''}</td><td>${esc(r.full_name || r.existing?.full_name || '')}</td><td class="small">${esc(r.email) || `<span class="muted">${esc(t('impNoEmail'))}</span>`}${r.emailDiffers ? `<span class="small" style="display:block;color:var(--late,#c2410c)">${esc(t('impEmailDiffers', { e: r.emailDiffers }))}</span>` : ''}</td>
-          <td class="small">${r.isAdmin ? `<span class="badge admin">${esc(t('roleAdmin'))}</span> ` : ''}${esc(roleTxt(r))}</td>
+          <td class="small">${r.isAdmin ? `<span class="badge admin">${esc(t('roleAdmin'))}</span> ` : ''}${esc(roleTxt(r))}${r.groups ? `<span style="display:block">${r.groups.length ? r.groups.map((g) => `<span class="badge grp">${icon('users')}${esc(g)}${state.groups.some((x) => x.name.toLowerCase() === g.toLowerCase()) ? '' : ` · ${esc(t('newGroupMark'))}`}</span>`).join(' ') : `<span class="muted">${esc(t('noGroup'))}</span>`}</span>` : ''}</td>
           <td>${r.action === 'error' ? `<span class="badge late">${esc(r.problems.join(' · '))}</span>` : `<span class="badge${r.action === 'skip' ? ' off' : r.action === 'create' ? ' st-done' : ' st-in_progress'}">${esc(t(`imp_${r.action}`))}</span>`}${r.matched ? `<span class="small muted" style="display:block">${esc(t(r.matched === 'email' ? 'impMatchedEmail' : 'impMatchedName', { u: r.username }))}</span>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>`;
       f.elements.update.onchange = draw;
@@ -184,10 +192,10 @@ export function importUsersDialog(onDone) {
       const welcome = f.elements.welcome.checked;
       busy(go, async () => {
         const members = await q(sb.from('project_members').select('*'));
-        const done = [];
+        const done = [], groupCache = new Map();
         for (const [i, r] of rows.entries()) {
           go.innerHTML = `${esc(t('impProgress', { n: i + 1, total: rows.length }))}`;
-          try { done.push(await importOne(r, members, welcome)); }
+          try { done.push(await importOne(r, members, welcome, groupCache)); }
           catch (err) { done.push({ ...r, ok: false, error: errText(err) }); }
         }
         showResults(d, box, done);
@@ -197,7 +205,21 @@ export function importUsersDialog(onDone) {
   }, 'xwide');
 }
 
-async function importOne(r, members, welcome) {
+// Group names → ids; a name not found is created once (cache shared by the whole import).
+async function groupIds(names, cache) {
+  const ids = [];
+  for (const n of names) {
+    const key = n.toLowerCase();
+    if (!cache.has(key)) {
+      const found = state.groups.find((g) => g.name.toLowerCase() === key);
+      if (found) cache.set(key, found.id);
+      else { const { data, error } = await sb.from('user_groups').insert({ name: n, position: state.groups.length + cache.size }).select('*').single(); if (error) throw error; state.groups.push(data); cache.set(key, data.id); }
+    }
+    ids.push(cache.get(key));
+  }
+  return [...new Set(ids)];
+}
+async function importOne(r, members, welcome, groupCache = new Map()) {
   const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw error; return data; };
   let uid, password = null, mailed = false;
   if (r.action === 'create') {
@@ -215,6 +237,14 @@ async function importOne(r, members, welcome) {
   const drop = Object.entries(r.roles).filter(([, role]) => !role).map(([pid]) => Number(pid)).filter((pid) => members.some((m) => m.user_id === uid && m.project_id === pid));
   if (set.length) { const { error } = await sb.from('project_members').upsert(set, { onConflict: 'project_id,user_id' }); if (error) throw error; }
   if (drop.length) { const { error } = await sb.from('project_members').delete().eq('user_id', uid).in('project_id', drop); if (error) throw error; }
+  if (r.groups) { // the Groups cell lists all the person's groups
+    const want = await groupIds(r.groups, groupCache);
+    const had = state.groupMembers.filter((m) => m.user_id === uid).map((m) => m.group_id);
+    const add = want.filter((g) => !had.includes(g)).map((g) => ({ group_id: g, user_id: uid })), del = had.filter((g) => !want.includes(g));
+    if (add.length) { const { error } = await sb.from('user_group_members').insert(add); if (error) throw error; }
+    if (del.length) { const { error } = await sb.from('user_group_members').delete().eq('user_id', uid).in('group_id', del); if (error) throw error; }
+    state.groupMembers = [...state.groupMembers.filter((m) => !(m.user_id === uid && del.includes(m.group_id))), ...add];
+  }
   if (password && welcome && r.email) { await rpc('admin_send_login', { p_user: uid, p_password: password, p_kind: 'welcome' }); mailed = true; }
   return { ...r, ok: true, password, mailed };
 }

@@ -16,13 +16,15 @@ const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
 async function loadContext() {
   const uid = state.session.user.id;
-  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes] = await Promise.all([
+  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes, groupsRes, gmRes] = await Promise.all([
     sb.from('profiles').select('*').eq('id', uid).single(),
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
     sb.from('project_members').select('*').eq('user_id', uid),
     sb.from('profiles').select('id, username, full_name, role, active, email, language, company, phone, can_see_kpis'),
     sb.from('blocs').select('*').order('position').order('id'),
+    sb.from('user_groups').select('*').order('position').order('name'),
+    sb.from('user_group_members').select('*'),
   ]);
   const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes].find((r) => r.error)?.error;
   if (firstErr) throw new Error(firstErr.message);
@@ -34,6 +36,8 @@ async function loadContext() {
   state.memberships = memRes.data || [];
   state.people = Object.fromEntries((peopleRes.data || []).map((p) => [p.id, p]));
   state.blocs = blocsRes.data || [];
+  state.groups = groupsRes.error ? [] : groupsRes.data || []; // before the Build 18 SQL is run: no groups
+  state.groupMembers = gmRes.error ? [] : gmRes.data || [];
   if (state.profile.language && state.profile.language !== getLang()) setLang(state.profile.language);
   applyLook(); // organisation default unless this device has its own choice
 }
@@ -427,21 +431,42 @@ async function adminUsers(pane) {
   const rolesOf = (uid) => (members || []).filter((m) => m.user_id === uid);
   const code = (pid) => state.projects.find((p) => p.id === pid)?.code || '?';
   const roleName = { chair: t('roleChair'), planner: t('rolePlanner'), member: t('roleMember') };
-  const render = (q = '') => {
-    const list = (users || []).filter((u) => (u.active || showInactiveUsers) && (!q || `${u.username} ${u.full_name} ${u.email}`.toLowerCase().includes(q.toLowerCase())));
-    pane.querySelector('#userList').innerHTML = list.length ? list.map((u) => `<button class="user-row" type="button" data-user="${u.id}">
+  const gm = state.groupMembers;
+  const groupBy = (() => { try { return localStorage.getItem('usersGroupBy') || (state.groups.length ? 'group' : 'project'); } catch { return 'project'; } })();
+  const row = (u) => `<button class="user-row" type="button" data-user="${u.id}">
       <span class="avatar" aria-hidden="true">${esc(initials(u))}</span>
       <span class="grow"><strong>${esc(u.full_name || u.username)}</strong> <span class="small muted">${esc(u.username)}</span>
         <span class="row wrap small" style="margin-top:4px">${u.role === 'admin' ? `<span class="badge admin">${icon('shield')}${esc(t('roleAdmin'))}</span>` : ''}
         ${rolesOf(u.id).map((m) => `<span class="badge">${esc(code(m.project_id))} · ${esc(roleName[m.role])}</span>`).join('')}
         ${u.can_see_kpis && u.role !== 'admin' ? `<span class="badge">${icon('chart')}${esc(t('kpis'))}</span>` : ''}
+        ${state.groups.filter((g) => gm.some((m) => m.group_id === g.id && m.user_id === u.id)).map((g) => `<span class="badge grp">${icon('users')}${esc(g.name)}</span>`).join('')}
         ${u.active ? '' : `<span class="badge off">${esc(t('inactive'))}</span>`}</span></span>
-      <span class="small muted" style="white-space:nowrap">${esc(t('edit'))}</span></button>`).join('') : `<p class="muted">${esc(t('noResults'))}</p>`;
+      <span class="small muted" style="white-space:nowrap">${esc(t('edit'))}</span></button>`;
+  // Sections: by group (people in several groups appear in each; "No group" last) or by project (JPH role: own section).
+  const sections = (list, by) => {
+    if (by === 'group') return [...state.groups.map((g) => [g.name, list.filter((u) => gm.some((m) => m.group_id === g.id && m.user_id === u.id))]),
+      [t('noGroup'), list.filter((u) => !gm.some((m) => m.user_id === u.id))]];
+    if (by === 'project') {
+      const ps = [...state.projects.filter((p) => !p.is_global && p.active), ...state.projects.filter((p) => p.is_global)];
+      return [...ps.map((p) => [p.is_global ? `${p.code} · ${t('jphAllProjects')}` : `${p.code} · ${p.name}`, list.filter((u) => rolesOf(u.id).some((m) => m.project_id === p.id))]),
+        [t('roleAdmin'), list.filter((u) => u.role === 'admin' && !rolesOf(u.id).length)],
+        [t('noProject'), list.filter((u) => u.role !== 'admin' && !rolesOf(u.id).length)]];
+    }
+    return [[null, list]];
+  };
+  const render = (q = '') => {
+    const list = (users || []).filter((u) => (u.active || showInactiveUsers) && (!q || `${u.username} ${u.full_name} ${u.email}`.toLowerCase().includes(q.toLowerCase())));
+    const by = pane.querySelector('#groupBy')?.value || groupBy;
+    pane.querySelector('#userList').innerHTML = !list.length ? `<p class="muted">${esc(t('noResults'))}</p>`
+      : sections(list, by).filter(([, l]) => l.length).map(([name, l]) => (name === null ? l.map(row).join('')
+        : `<details class="user-group" open><summary><span>${esc(name)}</span><span class="badge">${l.length}</span></summary><div class="user-list">${l.map(row).join('')}</div></details>`)).join('');
     pane.querySelectorAll('[data-user]').forEach((b) => (b.onclick = () => userDialog(users.find((u) => u.id === b.dataset.user), rolesOf(b.dataset.user), pane)));
   };
   pane.innerHTML = `<div class="row wrap" style="margin-bottom:var(--s3)">
       <label class="field grow" style="min-width:200px"><span class="sr">${esc(t('search'))}</span><input class="input" type="search" id="userSearch" placeholder="${esc(t('search'))}"></label>
       ${(users || []).some((u) => !u.active) ? `<label class="check small"><input type="checkbox" id="showInactiveU" ${showInactiveUsers ? 'checked' : ''}><span>${esc(t('showInactive', { n: users.filter((u) => !u.active).length }))}</span></label>` : ''}
+      <label class="field" style="min-width:170px"><span class="sr">${esc(t('groupBy'))}</span><select class="input" id="groupBy">${[['group', t('byGroup')], ['project', t('byProject')], ['none', t('noGrouping')]].map(([v, l]) => `<option value="${v}" ${v === groupBy ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <button class="btn" id="groupsBtn">${icon('users')}${esc(t('groups'))}</button>
       <button class="btn" id="exportUsers">${icon('download')}${esc(t('impExport'))}</button>
       <button class="btn" id="importUsers">${icon('file')}${esc(t('impTitle'))}</button>
       <button class="btn" id="welcomeUsers">${icon('mail')}${esc(t('welTitle'))}</button>
@@ -454,6 +479,68 @@ async function adminUsers(pane) {
   pane.querySelector('#exportUsers').onclick = (e) => busy(e.currentTarget, exportUsers, t('preparing'));
   pane.querySelector('#importUsers').onclick = () => importUsersDialog(() => { clearMemberCache(); adminUsers(pane); });
   pane.querySelector('#welcomeUsers').onclick = () => welcomeDialog(() => adminUsers(pane));
+  pane.querySelector('#groupBy').onchange = (e) => { try { localStorage.setItem('usersGroupBy', e.target.value); } catch { /* private mode */ } render(pane.querySelector('#userSearch').value); };
+  pane.querySelector('#groupsBtn').onclick = () => groupsDialog(() => adminUsers(pane));
+}
+
+// Admin › Users › Groups: create, rename, order, delete (members are kept per person in the user dialog).
+const SUGGESTED_GROUPS = ['Management', 'Planning', 'Methods & Reliability', 'Execution', 'HSE', 'Client / OCP'];
+async function reloadGroups() {
+  const [g, m] = await Promise.all([q(sb.from('user_groups').select('*').order('position').order('name')), q(sb.from('user_group_members').select('*'))]);
+  state.groups = g; state.groupMembers = m;
+}
+function groupsDialog(onDone) {
+  const count = (gid) => state.groupMembers.filter((m) => m.group_id === gid).length;
+  const draw = (d) => {
+    d.querySelector('#grpRows').innerHTML = state.groups.length ? state.groups.map((g, i) => `<div class="row grp-row" data-g="${g.id}">
+        <label class="field grow"><span class="sr">${esc(t('name'))}</span><input class="input" value="${esc(g.name)}" data-name="${g.id}" maxlength="60"></label>
+        <span class="small muted nowrap">${esc(t('groupPeople', { n: count(g.id) }))}</span>
+        <button class="btn ghost icon-btn sm" type="button" data-gup="${g.id}" aria-label="${esc(t('moveUp'))}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
+        <button class="btn ghost icon-btn sm" type="button" data-gdel="${g.id}" aria-label="${esc(t('delete'))} ${esc(g.name)}">${icon('trash')}</button></div>`).join('')
+      : `<p class="muted small">${esc(t('noGroupsYet'))}</p>`;
+    d.querySelector('#grpSuggest').hidden = state.groups.length > 0;
+    d.querySelectorAll('[data-name]').forEach((inp) => (inp.onchange = async () => {
+      const v = inp.value.replace(/[,;]/g, ' ').replace(/\s+/g, ' ').trim(); if (!v) return draw(d); // commas separate groups in the Excel
+      const { error } = await sb.from('user_groups').update({ name: v }).eq('id', inp.dataset.name);
+      if (error) return toast(errText(error), true);
+      await reloadGroups(); toast(t('saved'));
+    }));
+    d.querySelectorAll('[data-gup]').forEach((b) => (b.onclick = async () => {
+      const i = state.groups.findIndex((g) => g.id === Number(b.dataset.gup)); if (i < 1) return;
+      const list = state.groups.slice(); [list[i - 1], list[i]] = [list[i], list[i - 1]];
+      await Promise.all(list.map((g, k) => sb.from('user_groups').update({ position: k }).eq('id', g.id)));
+      await reloadGroups(); draw(d);
+    }));
+    d.querySelectorAll('[data-gdel]').forEach((b) => (b.onclick = async () => {
+      const g = state.groups.find((x) => x.id === Number(b.dataset.gdel));
+      if (!(await confirmDialog(t('confirmDeleteGroup', { g: g.name, n: count(g.id) }), t('delete'), true))) return;
+      const { error } = await sb.from('user_groups').delete().eq('id', g.id);
+      if (error) return toast(errText(error), true);
+      await reloadGroups(); draw(d);
+    }));
+  };
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('groups'))}
+    <div class="info">${icon('info')}<p class="small">${esc(t('groupsHelp'))}</p></div>
+    <div id="grpRows" class="stack-sm"></div>
+    <div class="row" id="grpAdd"><label class="field grow"><span class="sr">${esc(t('newGroup'))}</span><input class="input" name="newg" maxlength="60" placeholder="${esc(t('newGroupPh'))}"></label><button class="btn" type="submit">${icon('plus')}${esc(t('add'))}</button></div>
+    <button class="btn ghost" type="button" id="grpSuggest">${icon('plus')}${esc(t('addSuggestedGroups', { g: SUGGESTED_GROUPS.join(', ') }))}</button>
+    <div class="dialog-foot"><button class="btn primary" type="button" data-close>${esc(t('done'))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form');
+    draw(d);
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const v = f.elements.newg.value.replace(/[,;]/g, ' ').replace(/\s+/g, ' ').trim(); if (!v) return;
+      busy(f.querySelector('[type=submit]'), async () => {
+        await q(sb.from('user_groups').insert({ name: v, position: state.groups.length }).select('id'));
+        f.elements.newg.value = ''; await reloadGroups(); draw(d);
+      });
+    };
+    d.querySelector('#grpSuggest').onclick = (e) => busy(e.currentTarget, async () => {
+      await q(sb.from('user_groups').insert(SUGGESTED_GROUPS.map((name, position) => ({ name, position }))).select('id'));
+      await reloadGroups(); draw(d);
+    });
+    d.addEventListener('close', () => onDone?.());
+  }, 'wide');
 }
 
 function userDialog(u, roles, pane) {
@@ -477,6 +564,7 @@ function userDialog(u, roles, pane) {
     <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="send_login" ${u ? '' : 'checked'}><span>${esc(t(u ? 'sendTempByEmail' : 'sendWelcome'))}</span></label>
     <p class="small muted" id="sendHint"></p>
     ${u ? `<label class="check" style="margin-top:var(--s4)"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} ${self ? 'disabled' : ''}><span>${esc(t('active'))}</span></label>` : ''}
+    ${state.groups.length ? `<fieldset style="margin-top:var(--s4)"><legend>${esc(t('groups'))}</legend><div class="chips">${state.groups.map((g) => `<label class="chip check-chip"><input type="checkbox" name="grp" value="${g.id}" ${u && state.groupMembers.some((m) => m.group_id === g.id && m.user_id === u.id) ? 'checked' : ''}><span>${esc(g.name)}</span></label>`).join('')}</div></fieldset>` : ''}
     <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="can_see_kpis" ${u?.can_see_kpis ? 'checked' : ''}><span>${esc(t('canSeeKpis'))}</span></label>
     <p class="small muted">${esc(t('canSeeKpisHint'))}</p>
     <fieldset style="margin-top:var(--s5)"><legend>${esc(t('projectMembership'))}</legend>
@@ -532,6 +620,14 @@ function userDialog(u, roles, pane) {
           uid = data;
         }
         { const r = await sb.rpc('admin_set_contact', { p_user: uid, p_company: el.company.value.trim(), p_phone: el.phone.value.trim() }); if (r.error) throw r.error; }
+        { // groups: only write what changed
+          const want = new Set([...f.querySelectorAll('[name=grp]:checked')].map((c) => Number(c.value)));
+          const had = new Set(state.groupMembers.filter((m) => m.user_id === uid).map((m) => m.group_id));
+          const add = [...want].filter((g) => !had.has(g)).map((g) => ({ group_id: g, user_id: uid })), del = [...had].filter((g) => !want.has(g));
+          if (add.length) { const r = await sb.from('user_group_members').insert(add); if (r.error) throw r.error; }
+          if (del.length) { const r = await sb.from('user_group_members').delete().eq('user_id', uid).in('group_id', del); if (r.error) throw r.error; }
+          state.groupMembers = [...state.groupMembers.filter((m) => !(m.user_id === uid && del.includes(m.group_id))), ...add];
+        }
         if (Boolean(u?.can_see_kpis) !== el.can_see_kpis.checked) { const r = await sb.rpc('admin_set_kpi_access', { p_user: uid, p_on: el.can_see_kpis.checked }); if (r.error) throw r.error; }
         // A password set here is temporary: the user changes it at the next sign-in (except your own).
         // Project roles: only write what changed.

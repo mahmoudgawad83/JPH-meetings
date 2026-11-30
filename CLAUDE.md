@@ -116,3 +116,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   shown in the preview; never a second account); "Send the welcome e-mail" is off by default. `welcomeDialog` (Admin › Users
   › Send welcome e-mails) lists active people who have not signed in yet (`must_change_password`) and sends each ticked one a
   new temporary password (`admin_set_password` + `admin_send_login`).
+- User groups (Build 18): `user_groups` + `user_group_members` (admin writes, everyone reads; no rights attached). Admin › Users:
+  "Group the list" by group / project / none (`localStorage usersGroupBy`), Groups dialog (`groupsDialog`, suggested set), group
+  ticks in the user dialog, `Groups` column in the users Excel (comma-separated; unknown names are created; "None" clears).
+  `groupChips` / `bindGroupChips` in core.js add a whole group to attendee / owner checkboxes (series, meeting edit).

@@ -1435,6 +1435,34 @@ language sql stable security definer set search_path = public as $$
                               where pm.user_id = auth.uid() limit 1)) end;
 $$;
 
+-- ───────────────────────── Build 18: user groups ─────────────────────────
+-- Teams (Planning, HSE, …) to organise people: Admin › Users grouping, "add a group" to attendees / owners, import column.
+-- Groups give no rights; roles stay per project / JPH.
+create table if not exists public.user_groups (
+  id serial primary key,
+  name text not null unique check (length(trim(name)) between 1 and 60),
+  position int not null default 0,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.user_group_members (
+  group_id int not null references public.user_groups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  primary key (group_id, user_id)
+);
+alter table public.user_groups enable row level security;
+alter table public.user_group_members enable row level security;
+drop policy if exists groups_read on public.user_groups;
+drop policy if exists groups_admin on public.user_groups;
+drop policy if exists group_members_read on public.user_group_members;
+drop policy if exists group_members_admin on public.user_group_members;
+create policy groups_read on public.user_groups for select to authenticated using (true);
+create policy groups_admin on public.user_groups for all to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy group_members_read on public.user_group_members for select to authenticated using (true);
+create policy group_members_admin on public.user_group_members for all to authenticated using (public.is_admin()) with check (public.is_admin());
+grant select, insert, update, delete on public.user_groups, public.user_group_members to authenticated;
+grant all on public.user_groups, public.user_group_members to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 
