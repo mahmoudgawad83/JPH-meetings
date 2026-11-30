@@ -201,6 +201,8 @@ export async function actionDialog(opts = {}) {
   // New actions: managed projects, plus the JPH level for whoever manages it (administrators).
   const G = globalProject();
   const projects = a ? [projectById(a.project_id)].filter(Boolean) : [...managedProjects(), ...(G && canManage(G.id) ? [G] : [])];
+  // Raised in a meeting by one of its owners: the meeting's project even when they do not manage it.
+  if (!a && opts.meetingId && opts.projectId && !projects.some((p) => p.id === opts.projectId) && projectById(opts.projectId)) projects.unshift(projectById(opts.projectId));
   if (!a && !projects.length) return toast(t('NOT_ALLOWED'), true);
   let projectId = a?.project_id || opts.projectId || (projects.length === 1 ? projects[0].id : projects[0]?.id);
   if (!a && !projects.some((p) => p.id === projectId)) projectId = projects[0].id;

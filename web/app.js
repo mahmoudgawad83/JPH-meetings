@@ -3,7 +3,7 @@ import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
   fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
-  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
 import { importUsersDialog, exportUsers } from './users-import.js';
@@ -249,8 +249,8 @@ async function renderDashboard() {
   const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
   const ma = document.getElementById('myActions'), nm = document.getElementById('nextMeetings');
   if (ma) { ma.innerHTML = mineRows.length ? mineRows.map((a) => actionRow(a)).join('') : `<div class="card flat empty small">${icon('done')}<p>${esc(t('noOpenMine'))}</p></div>`; bindActionCards(ma, renderDashboard); }
-  const hb = document.getElementById('heroBtn'), runnable = nextRows.find((m) => canManage(m.project_id));
-  if (hb && runnable) { hb.hidden = false; hb.href = runnable.status === 'in_progress' ? `#/run/${runnable.id}` : `#/meeting/${runnable.id}`; hb.innerHTML = `${icon(runnable.status === 'in_progress' ? 'screen' : 'play')}${esc(runnable.status === 'in_progress' ? t('resumeMeeting') : t('openNextMeeting', { t: runnable.title }))}`; }
+  const hb = document.getElementById('heroBtn'), runnable = nextRows.find((m) => isMeetingOwner(m)) || nextRows.find((m) => m.status === 'in_progress');
+  if (hb && runnable) { hb.hidden = false; hb.href = runnable.status === 'in_progress' ? `#/run/${runnable.id}` : `#/meeting/${runnable.id}`; hb.innerHTML = `${icon(runnable.status === 'in_progress' ? 'screen' : 'play')}${esc(runnable.status === 'in_progress' ? t(isMeetingOwner(runnable) ? 'resumeMeeting' : 'followMeeting') : t('openNextMeeting', { t: runnable.title }))}`; }
   if (nm) nm.innerHTML = nextRows.length ? nextRows.map((m) => `<a class="list-card" href="#/meeting/${m.id}">
       <span class="date-chip"><b>${new Date(m.starts_at).getDate()}</b><span>${esc(new Date(m.starts_at).toLocaleDateString(locale(), { month: 'short' }))}</span></span>
       <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')} · ${esc(fmtDateTime(m.starts_at))}${m.location ? ` · ${esc(m.location)}` : ''}</span></span>

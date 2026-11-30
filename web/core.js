@@ -171,7 +171,12 @@ export function blocChecks(projectId, selected = [], name = 'bloc') {
 export const readBlocs = (root, name = 'bloc') => [...root.querySelectorAll(`[name=${name}]`)].filter((x) => x.type === 'hidden' || x.checked).map((x) => Number(x.value));
 export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
 // Projects a meeting / series can be organised for: the managed projects, plus the JPH level (administrators).
-export const meetingProjects = () => [...managedProjects(), ...(globalProject() && canManage(globalProject().id) ? [globalProject()] : [])];
+// New meetings and series: chairs and administrators (JPH level: administrators).
+export const canCreateMeeting = (projectId) => isAdmin() || myRole(projectId) === 'chair';
+export const meetingProjects = () => [...activeProjects().filter((p) => canCreateMeeting(p.id)), ...(globalProject() && isAdmin() ? [globalProject()] : [])];
+// Meeting owners edit, invite, start, run and close it; owners and the project's chairs take notes, decisions and actions.
+export const isMeetingOwner = (m) => isAdmin() || (m?.owner_ids || []).includes(state.profile?.id) || m?.chair_id === state.profile?.id;
+export const canNoteMeeting = (m) => isMeetingOwner(m) || myRole(m?.project_id) === 'chair';
 export const projectLabel = (p) => (p?.is_global ? t('jphLevelOption') : `${p?.code || ''} · ${p?.name || ''}`);
 // JPH-level meetings: the follow-up also covers the open actions of the ticked blocs (any project); none = JPH-level only.
 export function jphBlocChecks(selected = [], name = 'bloc') {

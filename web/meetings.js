@@ -2,7 +2,7 @@
 import { t, getLang, LANGS, LANG_NAMES } from './i18n.js';
 import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
-  canManage, isAdmin, activeProjects, managedProjects, meetingProjects, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
+  canManage, isAdmin, activeProjects, managedProjects, meetingProjects, canCreateMeeting, isMeetingOwner, canNoteMeeting, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
   fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
   blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml,
 } from './core.js';
@@ -69,7 +69,7 @@ export async function renderMeetings(params) {
 async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective, bloc_ids }) {
   const m = await q(sb.from('meetings').insert({
     project_id, series_id: series?.id || null, title, starts_at, location, chair_id, prepared_by: chair_id,
-    bloc_ids: bloc_ids ?? series?.bloc_ids ?? [],
+    bloc_ids: bloc_ids ?? series?.bloc_ids ?? [], owner_ids: series?.owner_ids || [],
     objective: objective ?? series?.default_objective ?? '',
   }).select('*').single());
   const lang = series?.language || getLang();
@@ -162,7 +162,7 @@ export async function renderSeries() {
       ${rows.map((s) => `<tr><td><strong>${esc(s.name)}</strong>${s.active ? '' : ` <span class="badge off">${esc(t('inactive'))}</span>`}<div class="small muted">${esc(s.default_location || '')}</div></td>
         <td>${isGlobal(s.project_id) ? levelHtml({ project_id: s.project_id }) : esc(projectById(s.project_id)?.code || '')}${s.bloc_ids?.length && (isGlobal(s.project_id) || blocsOf(s.project_id, true).length > 1) ? `<div class="small muted">${esc(blocNames(s.bloc_ids))}</div>` : ''}</td><td class="nowrap">${esc(t(`rec_${s.recurrence}`))} · <span class="num">${esc(s.default_time)}</span></td>
         <td class="small">${(s.agenda_template || []).length}</td><td class="small">${(s.default_attendees || []).length}</td>
-        <td style="text-align:end">${canManage(s.project_id) ? `<button class="btn sm" type="button" data-edit="${s.id}">${esc(t('edit'))}</button>` : ''}</td></tr>`).join('')}
+        <td style="text-align:end">${canCreateMeeting(s.project_id) ? `<button class="btn sm" type="button" data-edit="${s.id}">${esc(t('edit'))}</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : `<div class="card empty">${icon('series')}<p>${esc(t('noSeriesYet'))}</p></div>`}`);
   document.getElementById('newSeries')?.addEventListener('click', () => seriesDialog(null));
   $app.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => seriesDialog(rows.find((s) => s.id === Number(b.dataset.edit)))));
@@ -175,6 +175,7 @@ async function seriesDialog(s) {
   const tplText = (s?.agenda_template || []).map((i) => `${i.title}${i.duration_min ? ` | ${i.duration_min}` : ''}`).join('\n');
   const extText = (s?.external_recipients || []).map((r) => r.email).join(', ');
   const attChecks = () => members.map((m) => `<label class="check small"><input type="checkbox" name="att" value="${m.id}" ${(s?.default_attendees || []).includes(m.id) ? 'checked' : ''}><span>${esc(m.full_name || m.username)}</span></label>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`;
+  const ownChecks = () => members.map((m) => `<label class="check small"><input type="checkbox" name="own" value="${m.id}" ${(s?.owner_ids || []).includes(m.id) ? 'checked' : ''}><span>${esc(m.full_name || m.username)}</span></label>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`;
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(s ? s.name : t('newSeries'))}
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" name="name" value="${esc(s?.name || '')}" placeholder="${esc(t('seriesNameHint'))}"></label>
@@ -189,6 +190,7 @@ async function seriesDialog(s) {
     <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="default_location" value="${esc(s?.default_location || '')}" placeholder="${esc(t('locationHint'))}"></label>
     <label class="field"><span class="lbl">${esc(t('agendaTemplate'))}</span><textarea class="input" name="tpl" rows="5" placeholder="${esc(t('agendaTemplatePh'))}">${esc(tplText)}</textarea><span class="hint">${esc(t('agendaTemplateHint'))}</span></label>
     <fieldset><legend>${esc(t('defaultAttendees'))}</legend><div class="check-grid" id="attBox">${attChecks()}</div></fieldset>
+    <fieldset><legend>${esc(t('usualOwners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p><div class="check-grid" id="ownBox">${ownChecks()}</div></fieldset>
     <label class="field"><span class="lbl">${esc(t('defaultObjective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px">${esc(s?.default_objective || '')}</textarea></label>
     <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
@@ -196,7 +198,7 @@ async function seriesDialog(s) {
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
     const emails = () => el.ext.value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
     f.onsubmit = (e) => {
       e.preventDefault();
@@ -211,6 +213,7 @@ async function seriesDialog(s) {
           name: el.name.value.trim(), recurrence: el.recurrence.value, default_time: el.default_time.value || '08:30',
           language: el.language.value, default_location: el.default_location.value.trim(), agenda_template: tpl,
           default_attendees: [...f.querySelectorAll('[name=att]:checked')].map((c) => c.value),
+          owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value),
           external_recipients: emails().map((email) => ({ email })),
           default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked,
           bloc_ids: readBlocs(f),
@@ -268,7 +271,7 @@ async function loadFollowup(m) {
 export async function renderMeeting(id) {
   const data = await loadMeeting(id);
   const { m, agenda, attendance, decisions, raised, reviews, project, guests } = data;
-  const manage = canManage(m.project_id);
+  const manage = isMeetingOwner(m), note = canNoteMeeting(m);
   const editable = manage && m.status !== 'closed';
   const members = await projectMembers(m.project_id);
   const mailReq = m.status === 'closed' ? (await q(sb.from('email_requests').select('*').eq('meeting_id', m.id).order('created_at', { ascending: false }).limit(1)))[0] : null;
@@ -289,9 +292,10 @@ export async function renderMeeting(id) {
   render('meetings', `<div class="page-head"><div>
       <a class="small back-link" href="#/meetings">${icon('back')}${esc(t('meetings'))}</a>
       <h1>${esc(m.title)}</h1>
-      <p class="muted row wrap" style="gap:6px;margin-top:6px">${mtgBadge(m)}<span>${esc(project?.code || '')}${blocLabel(m) ? ` · ${esc(blocLabel(m))}` : ''}</span>·<span>${esc(fmtDateLong(m.starts_at))} ${esc(fmtTime(m.starts_at))}</span>${m.location ? `·<span>${icon('pin')}${esc(m.location)}</span>` : ''}·<span>${esc(t('chair'))}: ${esc(personName(m.chair_id))}</span></p></div>
+      <p class="muted row wrap" style="gap:6px;margin-top:6px">${mtgBadge(m)}<span>${esc(project?.code || '')}${blocLabel(m) ? ` · ${esc(blocLabel(m))}` : ''}</span>·<span>${esc(fmtDateLong(m.starts_at))} ${esc(fmtTime(m.starts_at))}</span>${m.location ? `·<span>${icon('pin')}${esc(m.location)}</span>` : ''}·<span>${esc(t('chair'))}: ${esc(personName(m.chair_id))}</span>·<span title="${esc(t('ownersHint'))}">${icon('shield')}${esc(t('owners'))}: ${esc((m.owner_ids || []).map(personName).join(', ') || '—')}</span></p></div>
       <div class="row wrap">
         ${manage && m.status !== 'closed' ? `<a class="btn primary" href="#/run/${m.id}">${icon(m.status === 'in_progress' ? 'screen' : 'play')}${esc(t(m.status === 'in_progress' ? 'resumeMeeting' : 'startMeeting'))}</a>` : ''}
+        ${!manage && m.status === 'in_progress' ? `<a class="btn primary" href="#/run/${m.id}">${icon('screen')}${esc(t('followMeeting'))}</a>` : ''}
         <div style="position:relative"><button class="btn" type="button" id="minBtn" aria-haspopup="true" aria-expanded="false">${icon('download')}${esc(t('minutes'))}</button>
           <div class="menu" id="minMenu" hidden><button class="btn ghost" type="button" data-fmt="pdf">${icon('file')}PDF</button><button class="btn ghost" type="button" data-fmt="docx">${icon('file')}Word (.docx)</button></div></div>
         ${editable ? `<button class="btn" type="button" id="editM">${icon('edit')}${esc(t('edit'))}</button>` : ''}
@@ -340,7 +344,7 @@ export async function renderMeeting(id) {
       </section>
     </div>
     <section class="stack" style="margin-top:var(--s5)">
-      <div class="row" style="justify-content:space-between"><h2>${esc(t('actionsRaised'))} <span class="muted">(${raised.length})</span></h2>${manage ? `<button class="btn" type="button" id="addAct">${icon('plus')}${esc(t('newAction'))}</button>` : ''}</div>
+      <div class="row" style="justify-content:space-between"><h2>${esc(t('actionsRaised'))} <span class="muted">(${raised.length})</span></h2>${note && m.status !== 'closed' ? `<button class="btn" type="button" id="addAct">${icon('plus')}${esc(t('newAction'))}</button>` : ''}</div>
       <div class="stack-sm" id="raised">${raised.map((a) => actionRow(a, { showProject: false })).join('') || `<p class="muted small">—</p>`}</div>
       <h2>${esc(t('decisions'))} <span class="muted">(${decisions.length})</span></h2>
       <ul class="decision-list">${decisions.map((dd) => `<li>${icon('decision')}<span>${esc(dd.text)}</span></li>`).join('') || `<li class="muted small">—</li>`}</ul>
@@ -353,7 +357,7 @@ export async function renderMeeting(id) {
         <label class="field"><span class="lbl">${esc(t('location'))}</span><input class="input" name="next_location" value="${esc(m.next_location || m.location || '')}" ${manage ? '' : 'disabled'}></label>
       </div>
       <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="next_objective" rows="2" style="min-height:64px" ${manage ? '' : 'disabled'}>${esc(m.next_objective || '')}</textarea></label>
-      ${manage ? `<div class="row wrap"><button class="btn primary" type="submit">${esc(t('save'))}</button><button class="btn" type="button" id="planNext">${icon('calendar')}${esc(t('planNext'))}</button></div>` : ''}
+      ${manage ? `<div class="row wrap"><button class="btn primary" type="submit">${esc(t('save'))}</button>${canCreateMeeting(m.project_id) ? `<button class="btn" type="button" id="planNext">${icon('calendar')}${esc(t('planNext'))}</button>` : ''}</div>` : ''}
     </form>`);
 
   const reload = () => renderMeeting(id);
@@ -472,6 +476,8 @@ function editMeetingDialog(m, members, onSaved) {
       <label class="field"><span class="lbl">${esc(t('chair'))}</span><select class="input" name="chair_id">${members.map((p) => `<option value="${p.id}" ${p.id === m.chair_id ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}${members.some((p) => p.id === m.chair_id) || !m.chair_id ? '' : `<option value="${m.chair_id}" selected>${esc(personName(m.chair_id))}</option>`}</select></label>
     </div>
     <div>${blocBox(m.project_id, meetingBlocs(m))}</div>
+    <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p><div class="check-grid">${[...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()]
+      .map((p) => `<label class="check small"><input type="checkbox" name="own" value="${p.id}" ${(m.owner_ids || []).includes(p.id) ? 'checked' : ''}><span>${esc(p.full_name || p.username)}</span></label>`).join('')}</div></fieldset>
     <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
     <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
@@ -481,7 +487,7 @@ function editMeetingDialog(m, members, onSaved) {
       if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
       if (blocsMissing(m.project_id, f)) return toast(t('BLOC_REQUIRED'), true);
       busy(f.querySelector('[type=submit]'), async () => {
-        await q(sb.from('meetings').update({ bloc_ids: readBlocs(f), title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value, prepared_by: el.prepared_by.value || null, objective: el.objective.value.trim() }).eq('id', m.id).select('id'));
+        await q(sb.from('meetings').update({ owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value), bloc_ids: readBlocs(f), title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value, prepared_by: el.prepared_by.value || null, objective: el.objective.value.trim() }).eq('id', m.id).select('id'));
         d.close(); toast(t('saved')); onSaved();
       });
     };
@@ -493,8 +499,12 @@ let runTimer = null;
 export async function renderRun(id) {
   clearInterval(runTimer);
   let data = await loadMeeting(id);
-  if (!canManage(data.m.project_id)) { location.hash = `#/meeting/${id}`; return; }
+  // owner: runs the meeting (timer, attendance, close); note: a chair of the project (notes, decisions, actions,
+  // follow-up); view: everyone else follows along read-only. Non-owners follow the item the owner is on.
+  const role = isMeetingOwner(data.m) ? 'owner' : canNoteMeeting(data.m) ? 'note' : 'view';
+  const owner = role === 'owner', canWrite = role !== 'view';
   if (data.m.status === 'closed') { toast(t('meetingIsClosed')); location.hash = `#/meeting/${id}`; return; }
+  if (!owner && data.m.status !== 'in_progress') { toast(t('onlyOwnersStart'), true); location.hash = `#/meeting/${id}`; return; }
   if (data.m.status === 'planned') {
     data.m = await q(sb.from('meetings').update({ status: 'in_progress', started_at: new Date().toISOString() }).eq('id', id).select('*').single());
   }
@@ -507,8 +517,10 @@ export async function renderRun(id) {
   };
   // Timekeeper: the running item and since when are stored on the meeting, so a reload or an exit keeps the time.
   const has = (x) => x && data.agenda.some((a) => a.id === x);
-  let current = has(data.m.current_item_id) ? data.m.current_item_id : (has(sessionStorageGet(`run-${id}`)) ? sessionStorageGet(`run-${id}`) : data.agenda[0]?.id);
-  let since = current === data.m.current_item_id && data.m.current_item_since ? new Date(data.m.current_item_since).getTime() : Date.now();
+  let current = has(data.m.current_item_id) ? data.m.current_item_id : (owner && has(sessionStorageGet(`run-${id}`)) ? sessionStorageGet(`run-${id}`) : data.agenda[0]?.id);
+  const ownerSince = () => (current === data.m.current_item_id && data.m.current_item_since ? new Date(data.m.current_item_since).getTime() : null);
+  let since = owner ? ownerSince() || Date.now() : ownerSince();
+  let ownerItem = data.m.current_item_id;
   let leaving = false, lastZone = '';
   let focusIdx = 0;
   document.body.classList.add('run-mode');
@@ -532,14 +544,21 @@ export async function renderRun(id) {
     if (location.hash.startsWith(`#/run/${id}`)) return;
     window.removeEventListener('hashchange', onLeave); leaving = true; pauseTiming().catch(fail);
   };
-  window.addEventListener('hashchange', onLeave);
-  if (current && (data.m.current_item_id !== current || !data.m.current_item_since)) saveTiming(null).catch(fail);
+  if (owner) {
+    window.addEventListener('hashchange', onLeave);
+    if (current && (data.m.current_item_id !== current || !data.m.current_item_since)) saveTiming(null).catch(fail);
+  }
 
   const reviewedNow = () => new Set(data.reviews.map((r) => r.action_id));
   const refresh = async () => {
     const banked = new Map(data.agenda.map((x) => [x.id, x.actual_seconds || 0]));
     data = await loadMeeting(id);
     data.agenda.forEach((x) => { x.actual_seconds = Math.max(x.actual_seconds || 0, banked.get(x.id) || 0); }); // a save may still be on its way
+    if (!owner) {
+      if (data.m.status === 'closed') { clearInterval(runTimer); toast(t('meetingClosed')); location.hash = `#/meeting/${id}`; return; }
+      if (data.m.current_item_id !== ownerItem && has(data.m.current_item_id)) { ownerItem = data.m.current_item_id; current = ownerItem; focusIdx = 0; }
+      since = ownerSince();
+    }
     followup = stable(await loadFollowup(data.m)); draw();
   };
   const setSaved = (txt = t('saved')) => { const s = document.getElementById('savedInd'); if (s) { s.textContent = txt; s.classList.toggle('pending', txt !== t('saved')); } };
@@ -548,30 +567,31 @@ export async function renderRun(id) {
     const rv = reviewedNow();
     if (!followup.length) return `<div class="empty">${icon('done')}<p>${esc(t('noFollowup'))}</p></div>`;
     const todo = followup.filter((a) => !rv.has(a.id)).length;
-    return `<p class="run-sub">${esc(t('followupProgress', { n: followup.length - todo, total: followup.length }))} <span class="kbd-hint">${esc(t('kbdHint'))}</span></p>
+    return `<p class="run-sub">${esc(t('followupProgress', { n: followup.length - todo, total: followup.length }))} ${canWrite ? `<span class="kbd-hint">${esc(t('kbdHint'))}</span>` : ''}</p>
       <div class="fu-list" role="list">${followup.map((a, i) => `<article class="fu-card${rv.has(a.id) ? ' reviewed' : ''}${a.overdue ? ' is-late' : ''}${i === focusIdx ? ' focused' : ''}" role="listitem" data-fu="${a.id}" data-idx="${i}" tabindex="-1">
         <div class="fu-main">
           <div class="row wrap" style="gap:8px"><span class="ref">${esc(a.ref)}</span>${a.is_global ? levelHtml(a) : ''}${statusBadge(a)}${rv.has(a.id) ? `<span class="badge reviewed-b">${icon('check')}${esc(t('reviewed'))}</span>` : ''}</div>
           <p class="fu-desc">${esc(a.description)}</p>
           <p class="fu-meta">${esc(a.owner_name || t('unassigned'))} · ${esc(t('due'))} <strong>${esc(fmtDate(a.due_date))}</strong>${a.equipment ? ` · ${esc(a.equipment)}` : ''}${a.meeting_title ? ` · ${esc(t('raisedIn'))} ${esc(fmtDate(a.meeting_date))}` : ''}</p>
-          <button class="btn ghost sm fu-link" type="button" data-linked="${a.id}">${icon('plus')}${esc(t('linkedAction'))}</button>
+          ${canWrite ? `<button class="btn ghost sm fu-link" type="button" data-linked="${a.id}">${icon('plus')}${esc(t('linkedAction'))}</button>` : ''}
         </div>
-        <div class="fu-btns">
+        ${canWrite ? `<div class="fu-btns">
           <button class="btn fu-done" type="button" data-do="done" data-id="${a.id}">${icon('done')}${esc(t('btnDone'))}</button>
           <button class="btn fu-open" type="button" data-do="open" data-id="${a.id}">${icon('clock')}${esc(t('btnStillOpen'))}</button>
           <button class="btn fu-cancel" type="button" data-do="cancelled" data-id="${a.id}">${icon('cancelled')}${esc(t('btnCancel'))}</button>
-        </div></article>`).join('')}</div>`;
+        </div>` : ''}</article>`).join('')}</div>`;
   }
   function itemContent(it) {
     const acts = data.raised.filter((a) => a.agenda_item_id === it.id);
     const decs = data.decisions.filter((x) => x.agenda_item_id === it.id);
-    return `<label class="field"><span class="lbl">${esc(t('notes'))}</span><textarea class="input run-notes" id="notes" rows="6" placeholder="${esc(t('notesPh'))}">${esc(it.notes || '')}</textarea></label>
+    return `${canWrite ? `<label class="field"><span class="lbl">${esc(t('notes'))}</span><textarea class="input run-notes" id="notes" rows="6" placeholder="${esc(t('notesPh'))}">${esc(it.notes || '')}</textarea></label>`
+      : `<div><h3 class="small muted">${esc(t('notes'))}</h3><p class="notes">${it.notes ? esc(it.notes) : '<span class="muted">—</span>'}</p></div>`}
       <div class="run-cols">
-        <section><div class="row" style="justify-content:space-between"><h3>${esc(t('actions'))} (${acts.length})</h3><button class="btn primary" type="button" id="runAddAct">${icon('plus')}${esc(t('newAction'))} <kbd>N</kbd></button></div>
+        <section><div class="row" style="justify-content:space-between"><h3>${esc(t('actions'))} (${acts.length})</h3>${canWrite ? `<button class="btn primary" type="button" id="runAddAct">${icon('plus')}${esc(t('newAction'))} <kbd>N</kbd></button>` : ''}</div>
           <div class="stack-sm" style="margin-top:var(--s3)">${acts.map((a) => actionRow(a, { showProject: false })).join('') || `<p class="muted">—</p>`}</div></section>
         <section><h3>${esc(t('decisions'))} (${decs.length})</h3>
-          <ul class="decision-list" style="margin-top:var(--s3)">${decs.map((x) => `<li>${icon('decision')}<span class="grow">${esc(x.text)}</span><button class="btn ghost icon-btn sm" type="button" data-del-dec="${x.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button></li>`).join('')}</ul>
-          <form class="row" id="decForm" novalidate style="margin-top:var(--s2)"><label class="field grow"><span class="sr">${esc(t('newDecision'))}</span><input class="input" name="text" placeholder="${esc(t('newDecisionPh'))}"></label><button class="btn" type="submit">${icon('plus')}${esc(t('add'))}</button></form></section>
+          <ul class="decision-list" style="margin-top:var(--s3)">${decs.map((x) => `<li>${icon('decision')}<span class="grow">${esc(x.text)}</span>${canWrite ? `<button class="btn ghost icon-btn sm" type="button" data-del-dec="${x.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
+          ${canWrite ? '' : '<!--'}<form class="row" id="decForm" novalidate style="margin-top:var(--s2)"><label class="field grow"><span class="sr">${esc(t('newDecision'))}</span><input class="input" name="text" placeholder="${esc(t('newDecisionPh'))}"></label><button class="btn" type="submit">${icon('plus')}${esc(t('add'))}</button></form>${canWrite ? '' : '-->'}</section>
       </div>`;
   }
   function draw() {
@@ -582,9 +602,10 @@ export async function renderRun(id) {
       <header class="run-top">
         <div class="grow"><strong class="run-title">${esc(data.m.title)}</strong><span class="run-meta">${esc(data.project?.code || '')}${blocLabel(data.m) ? ` · ${esc(blocLabel(data.m))}` : ''} · ${esc(fmtDateLong(data.m.starts_at))}</span></div>
         <div class="run-time"><span class="run-clock num" id="clock" title="${esc(t('elapsed'))}">${icon('clock')}<span>00:00</span></span><span class="run-plan" id="planInfo"></span></div>
-        <span class="run-saved" id="savedInd" role="status">${esc(t('saved'))}</span>
-        <button class="btn" type="button" id="attBtn">${icon('users')}${esc(t('attendance'))} <span class="num">${present + data.guests.length}</span></button>
-        <button class="btn primary" type="button" id="closeBtn">${icon('stop')}${esc(t('closeMeeting'))}</button>
+        ${canWrite ? `<span class="run-saved" id="savedInd" role="status">${esc(t('saved'))}</span>` : ''}
+        ${owner ? `<button class="btn" type="button" id="attBtn">${icon('users')}${esc(t('attendance'))} <span class="num">${present + data.guests.length}</span></button>
+        <button class="btn primary" type="button" id="closeBtn">${icon('stop')}${esc(t('closeMeeting'))}</button>`
+          : `<span class="badge">${icon('screen')}${esc(t(canWrite ? 'noteTaker' : 'viewOnly'))}</span><span class="run-meta">${icon('users')} <span class="num">${present + data.guests.length}</span></span>`}
         <button class="btn ghost" type="button" id="exitBtn">${icon('close')}${esc(t('exit'))}</button>
       </header>
       <div class="run-body">
@@ -602,11 +623,12 @@ export async function renderRun(id) {
     $app.querySelectorAll('[data-goto]').forEach((b) => (b.onclick = () => go(b.dataset.goto)));
     document.getElementById('prevItem')?.addEventListener('click', () => step(-1));
     document.getElementById('nextItem')?.addEventListener('click', () => step(1));
-    document.getElementById('attBtn').onclick = () => attendanceDialog();
-    document.getElementById('closeBtn').onclick = () => closeMeeting();
+    document.getElementById('attBtn')?.addEventListener('click', () => attendanceDialog());
+    document.getElementById('closeBtn')?.addEventListener('click', () => closeMeeting());
     document.getElementById('exitBtn').onclick = (e) => busy(e.currentTarget, async () => {
       window.removeEventListener('hashchange', onLeave); leaving = true;
-      await pauseTiming(); location.hash = `#/meeting/${id}`;
+      if (owner) await pauseTiming();
+      location.hash = `#/meeting/${id}`;
     });
     bindActionCards($app, refresh);
     $app.querySelectorAll('[data-do]').forEach((b) => (b.onclick = () => review(b.dataset.id, b.dataset.do)));
@@ -622,8 +644,9 @@ export async function renderRun(id) {
       const box = document.getElementById('kpiRun'), day = isoDate(new Date(data.m.starts_at));
       box.innerHTML = '<div id="sapRun"></div><div id="kpiRunGrid"></div>';
       sapPanel(document.getElementById('sapRun'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, big: true }).catch(fail);
-      kpiGrids(document.getElementById('kpiRunGrid'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, meetingId: id, editable: true, big: true, onSaved: () => setSaved() }).catch(fail);
+      kpiGrids(document.getElementById('kpiRunGrid'), { projectId: data.m.project_id, blocIds: meetingBlocs(data.m), day, meetingId: id, editable: canWrite, big: true, onSaved: () => setSaved() }).catch(fail);
     }
+    if (!canWrite) return;
     const notes = document.getElementById('notes');
     let nt;
     notes.oninput = () => {
@@ -644,6 +667,7 @@ export async function renderRun(id) {
   }
   function go(itemId) {
     if (itemId === current) return;
+    if (!owner) { current = itemId; since = ownerSince(); focusIdx = 0; draw(); return; } // look only; the owner keeps the time
     const prev = banking();
     current = itemId; since = Date.now(); focusIdx = 0; sessionStorageSet(`run-${id}`, itemId);
     draw(); saveTiming(prev).catch(fail);
@@ -717,7 +741,7 @@ export async function renderRun(id) {
       const f = d.querySelector('form'), el = f.elements;
       const base = () => (a.due_date && a.due_date > today() ? a.due_date : today());
       d.querySelectorAll('[data-plus]').forEach((b) => (b.onclick = () => { const x = new Date(`${base()}T12:00:00`); x.setDate(x.getDate() + Number(b.dataset.plus)); el.due.value = isoDate(x); }));
-      if (!canManage(a.project_id)) el.due.disabled = true;
+      if (!canManage(a.project_id) && !owner) el.due.disabled = true;
       f.onsubmit = (e) => {
         e.preventDefault();
         busy(f.querySelector('[type=submit]'), async () => {
@@ -761,7 +785,7 @@ export async function renderRun(id) {
     if (document.querySelector('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
     const it = data.agenda.find((x) => x.id === current);
     const k = e.key.toLowerCase();
-    if (it?.is_followup && followup.length) {
+    if (it?.is_followup && followup.length && canWrite) {
       if (k === 'arrowdown' || k === 'j') { e.preventDefault(); focusIdx = Math.min(focusIdx + 1, followup.length - 1); return markFocus(); }
       if (k === 'arrowup' || k === 'k') { e.preventDefault(); focusIdx = Math.max(focusIdx - 1, 0); return markFocus(); }
       const a = followup[focusIdx];
@@ -769,7 +793,7 @@ export async function renderRun(id) {
       if (k === 'o') return review(a.id, 'open');
       if (k === 'x') return review(a.id, 'cancelled');
     }
-    if (k === 'n' && it) return document.getElementById('runAddAct')?.click();
+    if (k === 'n' && it && canWrite) return document.getElementById('runAddAct')?.click();
     if (k === 'pagedown' || k === 'arrowright') { e.preventDefault(); return step(1); }
     if (k === 'pageup' || k === 'arrowleft') { e.preventDefault(); return step(-1); }
   }

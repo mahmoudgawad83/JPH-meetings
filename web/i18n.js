@@ -152,6 +152,9 @@ Object.assign(T.en, {
   mailResetIgnore: 'If you did not ask for it, ignore this e-mail: your password does not change.',
   // blocs, JPH level, SAP KPIs
   jphLevel: 'JPH level', jphLevelOption: 'JPH level (all projects and blocs)', jphLevelHint: 'Followed up in every project and every meeting.',
+  owners: 'Owners', usualOwners: 'Usual owners', ownersHint: 'Owners edit the meeting, invite people, start it, run it and close it. The chair and the person who created the meeting are always owners.',
+  followMeeting: 'Follow the meeting', onlyOwnersStart: 'Only the owners of this meeting can start it.', noteTaker: 'Notes only', viewOnly: 'Following (read only)',
+  NOT_OWNER: 'Only the owners of this meeting can do this.',
   jphFollowBlocs: 'Also follow up the open actions of these blocs', jphFollowHint: 'JPH-level actions are always followed up. Tick blocs to add their open actions.',
   jphLevelInfo: 'Actions at JPH level ({c}-0001…) concern every project and bloc: they appear in every list, board and meeting follow-up. Administrators create them.',
   blocs: 'Blocs', bloc: 'Bloc', level: 'Level', addBloc: 'Add bloc', blocNamePh: 'e.g. Bloc 7', sapEntity: 'Name in the SAP KPI file',
@@ -349,6 +352,9 @@ Object.assign(T.fr, {
   mailResetIgnore: "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.",
   // blocs, niveau JPH, KPI SAP
   jphLevel: 'Niveau JPH', jphLevelOption: 'Niveau JPH (tous projets et blocs)', jphLevelHint: 'Suivie dans tous les projets et toutes les réunions.',
+  owners: 'Responsables', usualOwners: 'Responsables habituels', ownersHint: "Les responsables modifient la réunion, invitent les participants, la démarrent, l'animent et la clôturent. L'animateur et la personne qui a créé la réunion sont toujours responsables.",
+  followMeeting: 'Suivre la réunion', onlyOwnersStart: 'Seuls les responsables de cette réunion peuvent la démarrer.', noteTaker: 'Prise de notes', viewOnly: 'Suivi (lecture seule)',
+  NOT_OWNER: 'Seuls les responsables de cette réunion peuvent faire cela.',
   jphFollowBlocs: 'Suivre aussi les actions ouvertes de ces blocs', jphFollowHint: 'Les actions niveau JPH sont toujours suivies. Cochez des blocs pour ajouter leurs actions ouvertes.',
   jphLevelInfo: 'Les actions de niveau JPH ({c}-0001…) concernent tous les projets et blocs : elles apparaissent dans chaque liste, tableau et suivi de réunion. Les administrateurs les créent.',
   blocs: 'Blocs', bloc: 'Bloc', level: 'Niveau', addBloc: 'Ajouter un bloc', blocNamePh: 'ex. Bloc 7', sapEntity: 'Nom dans le fichier KPI SAP',

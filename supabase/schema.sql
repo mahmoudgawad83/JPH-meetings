@@ -1243,6 +1243,159 @@ end $$;
 revoke execute on function public.request_sap_import() from public, anon;
 grant execute on function public.request_sap_import() to authenticated;
 
+-- ───────────────────────── Build 15: meeting owners ─────────────────────────
+-- Each meeting has owners (any project member; the chair and the creator always). Only owners and administrators edit,
+-- invite, start, run and close the meeting. Owners and the project's chairs take notes, decisions and actions in it.
+-- New meetings and series: chairs and administrators.
+alter table public.meetings add column if not exists owner_ids uuid[] not null default '{}';
+alter table public.meeting_series add column if not exists owner_ids uuid[] not null default '{}';
+update public.meetings set owner_ids = array(select distinct x from unnest(array[chair_id, created_by]) x where x is not null)
+  where owner_ids = '{}';
+
+create or replace function public.meetings_owners() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.owner_ids := array(select distinct x from unnest(coalesce(new.owner_ids, '{}') || array[new.chair_id]
+    || case when tg_op = 'INSERT' then array[coalesce(new.created_by, auth.uid())] else '{}'::uuid[] end) x where x is not null);
+  return new;
+end $$;
+drop trigger if exists meetings_owners on public.meetings;
+create trigger meetings_owners before insert or update of owner_ids, chair_id on public.meetings
+  for each row execute function public.meetings_owners();
+
+create or replace function public.is_meeting_owner(p_meeting uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() or exists (select 1 from meetings where id = p_meeting and auth.uid() = any(owner_ids));
+$$;
+create or replace function public.can_note_meeting(p_meeting uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_meeting_owner(p_meeting) or coalesce(public.project_role(public.meeting_project(p_meeting)) = 'chair', false);
+$$;
+create or replace function public.can_create_meeting(p_project int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() or coalesce(public.project_role(p_project) = 'chair', false);
+$$;
+grant execute on function public.is_meeting_owner(uuid), public.can_note_meeting(uuid), public.can_create_meeting(int) to authenticated;
+
+drop policy if exists series_write on public.meeting_series;
+create policy series_write on public.meeting_series for all to authenticated
+  using (public.can_create_meeting(project_id)) with check (public.can_create_meeting(project_id));
+drop policy if exists meetings_insert on public.meetings;
+create policy meetings_insert on public.meetings for insert to authenticated with check (public.can_create_meeting(project_id));
+drop policy if exists meetings_update on public.meetings;
+create policy meetings_update on public.meetings for update to authenticated using (public.is_meeting_owner(id));
+drop policy if exists meetings_delete on public.meetings;
+create policy meetings_delete on public.meetings for delete to authenticated
+  using (public.is_admin() or (public.is_meeting_owner(id) and status = 'planned'));
+
+drop policy if exists agenda_write on public.agenda_items;
+drop policy if exists agenda_insert on public.agenda_items;
+drop policy if exists agenda_update on public.agenda_items;
+drop policy if exists agenda_delete on public.agenda_items;
+create policy agenda_insert on public.agenda_items for insert to authenticated with check (public.is_meeting_owner(meeting_id));
+create policy agenda_update on public.agenda_items for update to authenticated using (public.can_note_meeting(meeting_id));
+create policy agenda_delete on public.agenda_items for delete to authenticated using (public.is_meeting_owner(meeting_id));
+-- Chairs who are not owners only write the notes of an item.
+create or replace function public.agenda_notes_only() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null and not public.is_meeting_owner(old.meeting_id)
+     and (new.meeting_id, new.position, new.title, new.presenter_id, new.duration_min, new.is_followup, new.is_kpi, new.actual_seconds)
+         is distinct from (old.meeting_id, old.position, old.title, old.presenter_id, old.duration_min, old.is_followup, old.is_kpi, old.actual_seconds) then
+    raise exception 'NOT_OWNER';
+  end if;
+  return new;
+end $$;
+drop trigger if exists agenda_notes_only on public.agenda_items;
+create trigger agenda_notes_only before update on public.agenda_items for each row execute function public.agenda_notes_only();
+
+drop policy if exists attendance_write on public.attendance;
+create policy attendance_write on public.attendance for all to authenticated
+  using (public.is_meeting_owner(meeting_id)) with check (public.is_meeting_owner(meeting_id));
+drop policy if exists guests_write on public.meeting_guests;
+create policy guests_write on public.meeting_guests for all to authenticated
+  using (public.is_meeting_owner(meeting_id)) with check (public.is_meeting_owner(meeting_id));
+drop policy if exists decisions_write on public.decisions;
+create policy decisions_write on public.decisions for all to authenticated
+  using (public.can_note_meeting(meeting_id)) with check (public.can_note_meeting(meeting_id));
+
+-- Actions raised in a meeting by its owners (owners need not manage the project).
+drop policy if exists actions_insert on public.actions;
+create policy actions_insert on public.actions for insert to authenticated
+  with check (public.can_manage(project_id) or (meeting_id is not null and public.is_meeting_owner(meeting_id)));
+-- Daily KPIs entered in the meeting by its owners.
+drop policy if exists kpi_values_write on public.kpi_values;
+create policy kpi_values_write on public.kpi_values for all to authenticated
+  using (public.can_manage(public.kpi_project(kpi_id)) or (meeting_id is not null and public.is_meeting_owner(meeting_id)))
+  with check (public.can_manage(public.kpi_project(kpi_id)) or (meeting_id is not null and public.is_meeting_owner(meeting_id)
+    and public.meeting_project(meeting_id) = public.kpi_project(kpi_id)));
+drop policy if exists email_requests_insert on public.email_requests;
+create policy email_requests_insert on public.email_requests for insert to authenticated
+  with check (kind = 'minutes' and meeting_id is not null and status = 'queued'
+    and (public.can_manage(public.meeting_project(meeting_id)) or public.is_meeting_owner(meeting_id)));
+
+-- Follow-up in the meeting: its owners may set the status / due date of any action followed up there.
+create or replace function public.actions_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_code text; v_no int;
+begin
+  if tg_op = 'INSERT' then
+    update projects set next_action_no = next_action_no + 1 where id = new.project_id
+      returning code, next_action_no into v_code, v_no;
+    new.number := v_no;
+    new.ref := v_code || '-' || lpad(v_no::text, 4, '0');
+  else
+    new.id := old.id; new.project_id := old.project_id; new.number := old.number; new.ref := old.ref;
+    new.created_by := old.created_by; new.created_at := old.created_at;
+    if not public.can_manage(old.project_id) and auth.uid() is not null
+       and coalesce(current_setting('app.meeting_owner', true), '') <> '1' then
+      if old.owner_id is distinct from auth.uid() then raise exception 'NOT_ALLOWED'; end if;
+      if (new.description, new.owner_id, new.owner_text, new.due_date, new.priority, new.type, new.equipment, new.bloc_ids)
+         is distinct from
+         (old.description, old.owner_id, old.owner_text, old.due_date, old.priority, old.type, old.equipment, old.bloc_ids) then
+        raise exception 'OWNER_STATUS_ONLY';
+      end if;
+    end if;
+  end if;
+  new.updated_at := now();
+  if new.status in ('done','cancelled') and (tg_op = 'INSERT' or old.status not in ('done','cancelled')) then
+    new.closed_at := now();
+  elsif new.status in ('open','in_progress','waiting') then
+    new.closed_at := null; new.closed_meeting_id := null;
+  end if;
+  return new;
+end $$;
+
+create or replace function public.update_action_status(
+  p_action uuid, p_status text, p_due date, p_comment text default '', p_meeting uuid default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare a public.actions; v_owner boolean;
+begin
+  select * into a from public.actions where id = p_action;
+  if not found or a.project_id not in (select public.my_project_ids()) then raise exception 'NOT_ALLOWED'; end if;
+  -- Meeting owners: only actions the meeting follows up (its project, JPH level, or a JPH meeting's ticked blocs).
+  v_owner := p_meeting is not null and public.is_meeting_owner(p_meeting) and exists (
+    select 1 from meetings m join projects mp on mp.id = m.project_id join projects ap on ap.id = a.project_id
+    where m.id = p_meeting and (a.project_id = m.project_id or ap.is_global or (mp.is_global and a.bloc_ids && m.bloc_ids)));
+  if not (public.can_manage(a.project_id) or a.owner_id = auth.uid() or v_owner) then raise exception 'NOT_ALLOWED'; end if;
+  if a.status is distinct from p_status or a.due_date is distinct from p_due then
+    perform set_config('app.meeting_id', coalesce(p_meeting::text, ''), true);
+    perform set_config('app.comment', coalesce(p_comment, ''), true);
+    perform set_config('app.meeting_owner', case when v_owner then '1' else '' end, true);
+    update public.actions set status = p_status, due_date = p_due,
+      closed_meeting_id = case when p_status in ('done','cancelled') then p_meeting end
+    where id = p_action;
+    perform set_config('app.meeting_id', '', true);
+    perform set_config('app.comment', '', true);
+    perform set_config('app.meeting_owner', '', true);
+  else
+    insert into public.action_updates (action_id, meeting_id, comment) values (p_action, p_meeting, coalesce(p_comment, ''));
+  end if;
+end $$;
+revoke execute on function public.update_action_status(uuid,text,date,text,uuid) from public, anon;
+grant execute on function public.update_action_status(uuid,text,date,text,uuid) to authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 
