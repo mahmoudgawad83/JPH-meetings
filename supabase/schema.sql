@@ -1155,6 +1155,48 @@ alter table public.settings add column if not exists look text not null default 
 alter table public.settings drop constraint if exists settings_look_chk;
 alter table public.settings add constraint settings_look_chk check (look in ('classic','executive','engineering','corporate','soft'));
 
+-- ───────────────────────── Build 13: delete unused users and projects ─────────────────────────
+-- Only what was never used can be deleted; anything with history must be deactivated instead (kept for minutes and actions).
+create or replace function public.admin_delete_user(p_user uuid) returns void
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  if not public.is_admin() then raise exception 'NOT_ALLOWED'; end if;
+  if p_user = auth.uid() then raise exception 'DELETE_SELF'; end if;
+  if exists (select 1 from actions where owner_id = p_user or created_by = p_user)
+     or exists (select 1 from action_updates where user_id = p_user)
+     or exists (select 1 from meetings where p_user in (chair_id, created_by, closed_by, prepared_by))
+     or exists (select 1 from attendance where user_id = p_user)
+     or exists (select 1 from decisions where created_by = p_user)
+     or exists (select 1 from agenda_items where presenter_id = p_user)
+     or exists (select 1 from kpi_values where entered_by = p_user)
+     or exists (select 1 from sap_values where uploaded_by = p_user)
+     or exists (select 1 from email_requests where created_by = p_user) then
+    raise exception 'USER_IN_USE';
+  end if;
+  update meeting_series set default_attendees = array_remove(default_attendees, p_user) where p_user = any(default_attendees);
+  delete from auth.identities where user_id = p_user;
+  delete from auth.users where id = p_user;          -- profile, memberships and pending e-mails follow (cascade)
+  delete from public.profiles where id = p_user;     -- in case the login was already gone
+end $$;
+revoke execute on function public.admin_delete_user(uuid) from public, anon;
+grant execute on function public.admin_delete_user(uuid) to authenticated;
+
+create or replace function public.admin_delete_project(p_project int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'NOT_ALLOWED'; end if;
+  if exists (select 1 from projects where id = p_project and is_global) then raise exception 'NOT_ALLOWED'; end if;
+  if exists (select 1 from actions where project_id = p_project)
+     or exists (select 1 from meetings where project_id = p_project)
+     or exists (select 1 from kpi_values v join project_kpis k on k.id = v.kpi_id where k.project_id = p_project)
+     or exists (select 1 from sap_values v join sap_kpis k on k.id = v.sap_kpi_id where k.project_id = p_project) then
+    raise exception 'PROJECT_IN_USE';
+  end if;
+  delete from projects where id = p_project;          -- blocs, members, series and KPI definitions follow (cascade)
+end $$;
+revoke execute on function public.admin_delete_project(int) from public, anon;
+grant execute on function public.admin_delete_project(int) to authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

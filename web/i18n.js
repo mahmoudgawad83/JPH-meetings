@@ -95,6 +95,10 @@ const T = {
 
 // ───────── Build 2: meetings, meeting mode, actions, exports ─────────
 Object.assign(T.en, {
+  inUseKept: 'It has history, so it stays (inactive) to keep actions and minutes correct.', showInactive: 'Show inactive ({n})', deactivate: 'Deactivate', deactivated: 'Deactivated', DELETE_SELF: 'You cannot delete your own account.',
+  confirmDeleteUser: 'Delete {n} for good? This cannot be undone.', confirmDeleteProject: 'Delete project {c} for good? Its blocs, members, series and KPI definitions go with it. This cannot be undone.',
+  USER_IN_USE: 'This person already appears in actions, meetings or KPIs, so they cannot be deleted (the history would break). Deactivate them instead? They will not be able to sign in, and can be turned on again later.',
+  PROJECT_IN_USE: 'This project already has actions, meetings or KPI values, so it cannot be deleted. Deactivate it instead? It disappears from lists and e-mails and can be turned on again later.',
   // bulk user import
   impTitle: 'Import users', impExport: 'Export list', impTemplate: 'Download the list / template', impRun: 'Import',
   impHelp: 'Excel file with one row per person: Username (optional, made from the e-mail or name), Full name, E-mail, Language (fr/en), Company, Phone, Admin (yes/no) and one column per project code with Chair, Planner or Member. Start from "Download the list": it has the right columns and today’s users. Passwords are created by the app: never put them in the file.',
@@ -280,6 +284,10 @@ Object.assign(T.en, {
   confirmCloseLeft: '{n} open actions were not reviewed. Close the meeting anyway?', meetingClosed: 'Meeting closed. Minutes are ready to download.',
 });
 Object.assign(T.fr, {
+  inUseKept: "Il a un historique : il reste (inactif) pour garder les actions et comptes rendus corrects.", showInactive: 'Afficher les inactifs ({n})', deactivate: 'Désactiver', deactivated: 'Désactivé', DELETE_SELF: 'Vous ne pouvez pas supprimer votre propre compte.',
+  confirmDeleteUser: 'Supprimer définitivement {n} ? Action irréversible.', confirmDeleteProject: 'Supprimer définitivement le projet {c} ? Ses blocs, membres, séries et définitions de KPI seront supprimés aussi. Action irréversible.',
+  USER_IN_USE: "Cette personne figure déjà dans des actions, réunions ou KPI : elle ne peut pas être supprimée (l'historique serait faussé). La désactiver plutôt ? Elle ne pourra plus se connecter et pourra être réactivée plus tard.",
+  PROJECT_IN_USE: 'Ce projet a déjà des actions, réunions ou valeurs de KPI : il ne peut pas être supprimé. Le désactiver plutôt ? Il disparaît des listes et des e-mails et peut être réactivé plus tard.',
   // import d'utilisateurs
   impTitle: 'Importer des utilisateurs', impExport: 'Exporter la liste', impTemplate: 'Télécharger la liste / le modèle', impRun: 'Importer',
   impHelp: "Fichier Excel avec une ligne par personne : Nom d'utilisateur (facultatif, créé à partir de l'e-mail ou du nom), Nom complet, E-mail, Langue (fr/en), Société, Téléphone, Admin (oui/non) et une colonne par code projet avec Animateur, Planificateur ou Membre. Partez de « Télécharger la liste » : elle a les bonnes colonnes et les utilisateurs actuels. Les mots de passe sont créés par l'application : ne les mettez jamais dans le fichier.",

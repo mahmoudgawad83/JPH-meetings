@@ -77,6 +77,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   passwords in the file: random temporary password per new user, welcome e-mail if they have an address, login sheet
   (Excel, generated once, kept nowhere) for the rest. Existing usernames skipped unless "update" is ticked; passwords of
   existing users never change. The e-mail job's `processAccounts` sends every queued account e-mail on each run.
+- Deleting: `admin_delete_user` / `admin_delete_project` only for never-used ones (`USER_IN_USE` / `PROJECT_IN_USE`
+  otherwise; the app then offers to deactivate). Admin lists hide inactive users / projects behind a "Show inactive" switch.
 - Base design (2026-11 redesign, from design direction A "Executive Clean"): desktop header bar (`.appbar`, no side menu),
   full-width pages (`--page-w` 1440px), hairline panels on #F5F7FB, connected figure strips (`.kpis`), compact empty states,
   Inter Tight for headings and figures. Dashboard order: figures › my actions | upcoming meetings › SAP › daily KPIs › trends.

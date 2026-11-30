@@ -327,13 +327,17 @@ async function refreshProjects() {
   state.projects = data || []; state.blocs = blocs || [];
 }
 
+let showInactiveProjects = false, showInactiveUsers = false;
 async function adminProjects(pane) {
   const [, { data: members, error }] = await Promise.all([refreshProjects(), sb.from('project_members').select('project_id, role')]);
   if (error) throw error;
   const count = (pid, role) => (members || []).filter((m) => m.project_id === pid && (!role || m.role === role)).length;
-  pane.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:var(--s3)"><button class="btn primary" id="addProj">${icon('plus')}${esc(t('newProject'))}</button></div>
+  const inactiveN = state.projects.filter((p) => !p.is_global && !p.active).length;
+  pane.innerHTML = `<div class="row wrap" style="justify-content:space-between;margin-bottom:var(--s3)">
+      <label class="check small">${inactiveN ? `<input type="checkbox" id="showInactiveP" ${showInactiveProjects ? 'checked' : ''}><span>${esc(t('showInactive', { n: inactiveN }))}</span>` : ''}</label>
+      <button class="btn primary" id="addProj">${icon('plus')}${esc(t('newProject'))}</button></div>
     ${state.projects.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th>${esc(t('blocs'))}</th><th>${esc(t('members'))}</th><th>${esc(t('active'))}</th><th><span class="sr">${esc(t('edit'))}</span></th></tr></thead><tbody>
-      ${state.projects.filter((p) => !p.is_global).map((p) => `<tr><td class="num"><strong>${esc(p.code)}</strong></td><td>${esc(p.name)}</td>
+      ${state.projects.filter((p) => !p.is_global && (p.active || showInactiveProjects)).map((p) => `<tr><td class="num"><strong>${esc(p.code)}</strong></td><td>${esc(p.name)}</td>
         <td class="small">${blocsOf(p.id, true).map((b) => `<span class="badge${b.active ? '' : ' off'}">${esc(b.name)}</span>`).join(' ')}</td>
         <td class="small">${count(p.id)} <span class="muted">· ${esc(t('roleChair'))} ${count(p.id, 'chair')} · ${esc(t('rolePlanner'))} ${count(p.id, 'planner')}</span></td>
         <td>${p.active ? `<span class="badge">${icon('done')}${esc(t('active'))}</span>` : `<span class="badge off">${esc(t('inactive'))}</span>`}</td>
@@ -341,6 +345,7 @@ async function adminProjects(pane) {
     </tbody></table></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noResults'))}</p></div>`}
     ${globalProject() ? `<div class="info" style="margin-top:var(--s4)">${icon('info')}<p class="small">${esc(t('jphLevelInfo', { c: globalProject().code }))}</p></div>` : ''}`;
   pane.querySelector('#addProj').onclick = () => projectDialog(null, pane);
+  pane.querySelector('#showInactiveP')?.addEventListener('change', (e) => { showInactiveProjects = e.target.checked; adminProjects(pane); });
   pane.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => projectDialog(state.projects.find((p) => p.id === Number(b.dataset.edit)), pane)));
   pane.querySelectorAll('[data-kpis]').forEach((b) => (b.onclick = () => kpiSetupDialog(Number(b.dataset.kpis), () => adminProjects(pane))));
   pane.querySelectorAll('[data-sap]').forEach((b) => (b.onclick = () => sapSetupDialog(Number(b.dataset.sap), () => adminProjects(pane))));
@@ -358,8 +363,18 @@ function projectDialog(p, pane) {
       <div id="blocRows" class="stack-sm"></div>
       <button class="btn sm" type="button" id="addBloc" style="margin-top:var(--s2)">${icon('plus')}${esc(t('addBloc'))}</button>
     </fieldset>
-    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" value="save">${esc(t('save'))}</button></div></form>`, (d) => {
+    <div class="dialog-foot">${p ? `<button class="btn danger" type="button" id="delProj" style="margin-inline-end:auto">${icon('trash')}${esc(t('delete'))}</button>` : ''}<button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" value="save">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');
+    d.querySelector('#delProj')?.addEventListener('click', async () => {
+      if (!(await confirmDialog(t('confirmDeleteProject', { c: p.code }), t('delete'), true))) return;
+      const { error } = await sb.rpc('admin_delete_project', { p_project: p.id });
+      if (!error) { d.close(); toast(t('deleted')); return adminProjects(pane); }
+      if (!/PROJECT_IN_USE/.test(error.message)) return toast(errText(error), true);
+      if (!p.active) return toast(t('inUseKept'), true);
+      if (!(await confirmDialog(t('PROJECT_IN_USE'), t('deactivate')))) return;
+      const r = await sb.from('projects').update({ active: false }).eq('id', p.id); if (r.error) return toast(errText(r.error), true);
+      d.close(); toast(t('deactivated')); adminProjects(pane);
+    });
     // Blocs: name, row name in the SAP KPI file, active. A new project starts with one bloc named like the project.
     const blocs = p ? blocsOf(p.id, true).map((b) => ({ ...b })) : [];
     const box = d.querySelector('#blocRows');
@@ -412,7 +427,7 @@ async function adminUsers(pane) {
   const code = (pid) => state.projects.find((p) => p.id === pid)?.code || '?';
   const roleName = { chair: t('roleChair'), planner: t('rolePlanner'), member: t('roleMember') };
   const render = (q = '') => {
-    const list = (users || []).filter((u) => !q || `${u.username} ${u.full_name} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
+    const list = (users || []).filter((u) => (u.active || showInactiveUsers) && (!q || `${u.username} ${u.full_name} ${u.email}`.toLowerCase().includes(q.toLowerCase())));
     pane.querySelector('#userList').innerHTML = list.length ? list.map((u) => `<button class="user-row" type="button" data-user="${u.id}">
       <span class="avatar" aria-hidden="true">${esc(initials(u))}</span>
       <span class="grow"><strong>${esc(u.full_name || u.username)}</strong> <span class="small muted">${esc(u.username)}</span>
@@ -424,12 +439,14 @@ async function adminUsers(pane) {
   };
   pane.innerHTML = `<div class="row wrap" style="margin-bottom:var(--s3)">
       <label class="field grow" style="min-width:200px"><span class="sr">${esc(t('search'))}</span><input class="input" type="search" id="userSearch" placeholder="${esc(t('search'))}"></label>
+      ${(users || []).some((u) => !u.active) ? `<label class="check small"><input type="checkbox" id="showInactiveU" ${showInactiveUsers ? 'checked' : ''}><span>${esc(t('showInactive', { n: users.filter((u) => !u.active).length }))}</span></label>` : ''}
       <button class="btn" id="exportUsers">${icon('download')}${esc(t('impExport'))}</button>
       <button class="btn" id="importUsers">${icon('file')}${esc(t('impTitle'))}</button>
       <button class="btn primary" id="addUser">${icon('plus')}${esc(t('newUser'))}</button></div>
     <div class="user-list" id="userList"></div>`;
   render();
   pane.querySelector('#userSearch').oninput = (e) => render(e.target.value);
+  pane.querySelector('#showInactiveU')?.addEventListener('change', (e) => { showInactiveUsers = e.target.checked; render(pane.querySelector('#userSearch').value); });
   pane.querySelector('#addUser').onclick = () => userDialog(null, [], pane);
   pane.querySelector('#exportUsers').onclick = (e) => busy(e.currentTarget, exportUsers, t('preparing'));
   pane.querySelector('#importUsers').onclick = () => importUsersDialog(() => { clearMemberCache(); adminUsers(pane); });
@@ -461,8 +478,19 @@ function userDialog(u, roles, pane) {
       <div class="member-grid">${state.projects.filter((p) => !p.is_global).map((p) => `<div class="row"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.name)}</span></span>
         <label class="sr" for="pr-${p.id}">${esc(t('role'))} ${esc(p.code)}</label><select class="input" id="pr-${p.id}" data-project="${p.id}">${opts(p.id)}</select></div>`).join('') || `<p class="muted small">${esc(t('noResults'))}</p>`}</div>
     </fieldset>
-    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
+    <div class="dialog-foot">${u && !self ? `<button class="btn danger" type="button" id="delUser" style="margin-inline-end:auto">${icon('trash')}${esc(t('delete'))}</button>` : ''}<button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');
+    d.querySelector('#delUser')?.addEventListener('click', async () => {
+      if (!(await confirmDialog(t('confirmDeleteUser', { n: u.full_name || u.username }), t('delete'), true))) return;
+      const { error } = await sb.rpc('admin_delete_user', { p_user: u.id });
+      if (!error) { d.close(); toast(t('deleted')); clearMemberCache(); return adminUsers(pane); }
+      if (!/USER_IN_USE/.test(error.message)) return toast(errText(error), true);
+      if (!u.active) return toast(t('inUseKept'), true);
+      if (!(await confirmDialog(t('USER_IN_USE'), t('deactivate')))) return;
+      const r = await sb.rpc('admin_update_user', { p_user: u.id, p_full_name: u.full_name, p_role: u.role, p_active: false, p_email: u.email, p_language: u.language });
+      if (r.error) return toast(errText(r.error), true);
+      d.close(); toast(t('deactivated')); adminUsers(pane);
+    });
     d.querySelector('#genPw').onclick = () => { f.elements.password.value = tempPassword(); if (u) f.elements.send_login.checked = true; syncSend(); };
     const syncSend = () => {
       const hasMail = EMAIL_RE.test(f.elements.email.value.trim()), hasPw = Boolean(f.elements.password.value);
