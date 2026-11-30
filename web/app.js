@@ -3,7 +3,7 @@ import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
   fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
-  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, canSeeKpis, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, canSeeKpis, projectLabel, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
 import { importUsersDialog, exportUsers, welcomeDialog } from './users-import.js';
@@ -203,11 +203,14 @@ function tempPassword() {
 // ───────── Dashboard ─────────
 async function renderDashboard() {
   const projects = activeProjects();
-  const sel = projects.find((p) => p.id === state.projectFilter) ? state.projectFilter : null;
+  const G = globalProject();
+  // Filter: a project, or the JPH level (its own actions and meetings; SAP / KPIs of every project).
+  const sel = projects.find((p) => p.id === state.projectFilter) || (G && G.id === state.projectFilter) ? state.projectFilter : null;
+  const jphSel = Boolean(G && sel === G.id);
   const p = state.profile;
   const head = `<div class="dash-hero"><div><p class="eyebrow">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p><h1>${esc(t('hello', { n: (p.full_name || p.username).split(' ')[0] }))}</h1></div>
     <div class="hero-tools">
-      ${projects.length > 1 ? `<label class="field" style="min-width:240px"><span class="sr">${esc(t('project'))}</span><select class="input" id="projSel"><option value="">${esc(t('allProjects'))}</option>${projects.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+      ${projects.length > 1 ? `<label class="field" style="min-width:240px"><span class="sr">${esc(t('project'))}</span><select class="input" id="projSel"><option value="">${esc(t('allProjects'))}</option>${projects.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}${G ? `<option value="${G.id}" ${jphSel ? 'selected' : ''}>${esc(projectLabel(G))}</option>` : ''}</select></label>` : ''}
       <a class="btn primary" id="heroBtn" href="#/meetings" hidden></a>
     </div></div>`;
   if (!projects.length) return render('dashboard', head + `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`);
@@ -265,8 +268,8 @@ async function renderDashboard() {
   live(['actions', 'meetings', 'kpi_values', 'project_kpis', 'sap_values', 'sap_kpis'], renderDashboard);
   await kpis;
   if (!canSeeKpis()) { document.getElementById('dashCharts')?.remove(); return; }
-  await dashboardSap(document.getElementById('dashSap'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
-  await dashboardKpis(document.getElementById('dashKpis'), sel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
+  await dashboardSap(document.getElementById('dashSap'), sel && !jphSel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
+  await dashboardKpis(document.getElementById('dashKpis'), sel && !jphSel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
   // Action charts: the projects plus the JPH level (its own bar, last).
   await dashboardCharts(document.getElementById('dashCharts'), [...(sel ? [sel] : projects.map((x) => x.id)), ...(globalProject() && sel !== globalProject().id ? [globalProject().id] : [])]).catch((e) => console.warn(e));
 }

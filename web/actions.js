@@ -103,7 +103,7 @@ export async function renderActions(params) {
     <button class="btn phone-only-flex filter-toggle" type="button" id="toggleF" aria-expanded="false" aria-controls="filters">${icon('filter')}${esc(t('filtersOn'))}<span class="badge" id="fCount" hidden></span></button>
     <form class="filters card flat collapsed" id="filters" role="search">
       <label class="field f-search"><span class="lbl">${esc(t('search'))}</span><input class="input" type="search" name="q" value="${esc(f.q || '')}" placeholder="${esc(t('searchActions'))}"></label>
-      ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span>${sel('project', [['', t('all')], ...projects.map((p) => [p.id, p.code])], f.project)}</label>` : ''}
+      ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span>${sel('project', [['', t('all')], ...projects.map((p) => [p.id, p.code]), ...(globalProject() ? [[globalProject().id, t('jphLevel')]] : [])], f.project)}</label>` : ''}
       <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span>${sel('series', [['', t('all')], ['none', t('noSeriesAction')], ...state.series.filter((x) => !f.project || x.project_id === Number(f.project) || isGlobal(x.project_id)).slice().sort((a, b) => seriesLabel(a).localeCompare(seriesLabel(b))).map((x) => [x.id, seriesLabel(x)])], f.series)}</label>
       ${view === 'list' ? `<label class="field"><span class="lbl">${esc(t('groupList'))}</span>${sel('group', GROUPS.map((g) => [g === 'series' ? '' : g, t(`grp_${g}`)]), f.group || '')}</label>` : ''}
       ${levelChips(f, projects)}
