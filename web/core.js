@@ -145,7 +145,15 @@ export function validate(form, rules) {
 // ───────── Access ─────────
 export const isAdmin = () => state.profile?.role === 'admin';
 // KPI page and dashboard KPI sections: administrators and people ticked in Admin › Users (KPIs stay visible in meetings).
-export const canSeeKpis = () => isAdmin() || Boolean(state.profile?.can_see_kpis) || state.memberships.some((m) => m.role === 'manager'); // Managers: always
+// KPIs page / dashboard KPIs: the projects ticked "KPIs" in Admin › Users (JPH row = every project); admins: all.
+export function kpiProjectIds() {
+  const all = state.projects.filter((p) => p.active && !p.is_global).map((p) => p.id);
+  if (isAdmin()) return all;
+  const ticked = state.memberships.filter((m) => m.can_see_kpis);
+  if (ticked.some((m) => state.projects.find((p) => p.id === m.project_id)?.is_global)) return all;
+  return all.filter((id) => ticked.some((m) => m.project_id === id));
+}
+export const canSeeKpis = () => kpiProjectIds().length > 0;
 // Role in a project: its own membership, else the JPH role (a JPH membership = the same role in every project).
 export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role
   || state.memberships.find((m) => state.projects.find((p) => p.id === m.project_id)?.is_global)?.role || null);

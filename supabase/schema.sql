@@ -1661,6 +1661,18 @@ begin
   return v_id;
 end $$;
 
+-- ───────────────────────── Build 22: KPI access per project ─────────────────────────
+-- Admin › Users: a "KPIs" tick beside each project (the JPH row = every project). It opens the KPIs page and the KPI
+-- sections of the dashboard for those projects (everyone still sees the KPIs of their own meetings).
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'project_members' and column_name = 'can_see_kpis') then
+    alter table public.project_members add column can_see_kpis boolean not null default false;
+    -- First run only: Managers, and everyone who had the former "Can see KPIs" tick, get it on their projects.
+    update public.project_members pm set can_see_kpis = true
+     where pm.role = 'manager' or exists (select 1 from public.profiles p where p.id = pm.user_id and p.can_see_kpis);
+  end if;
+end $$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

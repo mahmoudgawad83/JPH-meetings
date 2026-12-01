@@ -5,6 +5,7 @@ import { kpiStatus } from './mom.js';
 import {
   sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead, live,
   canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName,
+  kpiProjectIds,
 } from './core.js';
 import { renderSapTab } from './sap.js';
 
@@ -246,8 +247,9 @@ function kpiChart(C, canvas, k, days, vals, blocs) {
 // ───────── KPI page: daily KPIs (per bloc) and SAP KPIs tabs ─────────
 export async function renderKpis(params) {
   destroyCharts();
-  const projects = activeProjects();
-  const pid = Number(params.get('project')) || state.projectFilter || projects[0]?.id;
+  const projects = activeProjects().filter((p) => kpiProjectIds().includes(p.id)); // the projects ticked for this person
+  const want = Number(params.get('project')) || state.projectFilter;
+  const pid = projects.some((p) => p.id === want) ? want : projects[0]?.id; // never a project that is not ticked
   const tab = params.get('tab') === 'sap' ? 'sap' : 'daily';
   const day = params.get('day') || today();
   const blocs = pid ? blocsOf(pid) : [];

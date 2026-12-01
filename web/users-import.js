@@ -233,7 +233,8 @@ async function importOne(r, members, welcome, groupCache = new Map()) {
       p_active: u.active, p_email: r.email || u.email, p_language: r.language || u.language });
   }
   if (r.company || r.phone || r.action === 'create') await rpc('admin_set_contact', { p_user: uid, p_company: r.company || r.existing?.company || 'JESA', p_phone: r.phone || r.existing?.phone || '' });
-  const set = Object.entries(r.roles).filter(([, role]) => role).map(([pid, role]) => ({ project_id: Number(pid), user_id: uid, role }));
+  const set = Object.entries(r.roles).filter(([, role]) => role).map(([pid, role]) => ({ project_id: Number(pid), user_id: uid, role,
+    can_see_kpis: role === 'manager' || Boolean(members.find((m) => m.user_id === uid && m.project_id === Number(pid))?.can_see_kpis) }));
   const drop = Object.entries(r.roles).filter(([, role]) => !role).map(([pid]) => Number(pid)).filter((pid) => members.some((m) => m.user_id === uid && m.project_id === pid));
   if (set.length) { const { error } = await sb.from('project_members').upsert(set, { onConflict: 'project_id,user_id' }); if (error) throw error; }
   if (drop.length) { const { error } = await sb.from('project_members').delete().eq('user_id', uid).in('project_id', drop); if (error) throw error; }

@@ -3,7 +3,7 @@ import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,
   fmtDate, fmtDateTime, toast, errText, fail, busy, q, validate, isAdmin, activeProjects, projectById, managedProjects,
-  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, canSeeKpis, projectLabel, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
+  render, langRow, bindLang, openDialog, dialogHead, clearMemberCache, canManage, isMeetingOwner, canSeeKpis, kpiProjectIds, projectLabel, statusBadge, prioBadge, typeBadge, globalProject, blocsOf, confirmDialog,
 } from './core.js';
 import { dashboardSap, sapSetupDialog } from './sap.js';
 import { importUsersDialog, exportUsers, welcomeDialog } from './users-import.js';
@@ -268,8 +268,9 @@ async function renderDashboard() {
   live(['actions', 'meetings', 'kpi_values', 'project_kpis', 'sap_values', 'sap_kpis'], renderDashboard);
   await kpis;
   if (!canSeeKpis()) { document.getElementById('dashCharts')?.remove(); return; }
-  await dashboardSap(document.getElementById('dashSap'), sel && !jphSel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
-  await dashboardKpis(document.getElementById('dashKpis'), sel && !jphSel ? [sel] : projects.map((x) => x.id)).catch((e) => console.warn(e));
+  const kp = kpiProjectIds(), kpiScope = sel && !jphSel ? [sel].filter((id) => kp.includes(id)) : kp; // only the ticked projects
+  await dashboardSap(document.getElementById('dashSap'), kpiScope).catch((e) => console.warn(e));
+  await dashboardKpis(document.getElementById('dashKpis'), kpiScope).catch((e) => console.warn(e));
   // Action charts: the projects plus the JPH level (its own bar, last).
   await dashboardCharts(document.getElementById('dashCharts'), [...(sel ? [sel] : projects.map((x) => x.id)), ...(globalProject() && sel !== globalProject().id ? [globalProject().id] : [])]).catch((e) => console.warn(e));
 }
@@ -444,7 +445,7 @@ async function adminUsers(pane) {
       <span class="grow"><strong>${esc(u.full_name || u.username)}</strong> <span class="small muted">${esc(u.username)}</span>
         <span class="row wrap small" style="margin-top:4px">${u.role === 'admin' ? `<span class="badge admin">${icon('shield')}${esc(t('roleAdmin'))}</span>` : ''}
         ${rolesOf(u.id).map((m) => `<span class="badge">${esc(code(m.project_id))} · ${esc(roleName[m.role])}</span>`).join('')}
-        ${u.can_see_kpis && u.role !== 'admin' ? `<span class="badge">${icon('chart')}${esc(t('kpis'))}</span>` : ''}
+        ${u.role !== 'admin' && rolesOf(u.id).some((m) => m.can_see_kpis) ? `<span class="badge">${icon('chart')}${esc(t('kpis'))}</span>` : ''}
         ${state.groups.filter((g) => gm.some((m) => m.group_id === g.id && m.user_id === u.id)).map((g) => `<span class="badge grp">${icon('users')}${esc(g.name)}</span>`).join('')}
         ${u.active ? '' : `<span class="badge off">${esc(t('inactive'))}</span>`}</span></span>
       <span class="small muted" style="white-space:nowrap">${esc(t('edit'))}</span></button>`;
@@ -551,6 +552,7 @@ function groupsDialog(onDone) {
 
 function userDialog(u, roles, pane) {
   const roleOf = (pid) => roles.find((r) => r.project_id === pid)?.role || '';
+  const kpiOf = (pid) => Boolean(roles.find((r) => r.project_id === pid)?.can_see_kpis);
   const opts = (pid) => [['', t('notMember')], ['member', t('roleMember')], ['planner', t('rolePlanner')], ['chair', t('roleChair')], ['manager', t('roleManager')]]
     .map(([v, l]) => `<option value="${v}" ${roleOf(pid) === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
   const self = u && u.id === state.profile.id;
@@ -571,15 +573,20 @@ function userDialog(u, roles, pane) {
     <p class="small muted" id="sendHint"></p>
     ${u ? `<label class="check" style="margin-top:var(--s4)"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} ${self ? 'disabled' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     ${state.groups.length ? `<fieldset style="margin-top:var(--s4)"><legend>${esc(t('groups'))}</legend><div class="chips">${state.groups.map((g) => `<label class="chip check-chip"><input type="checkbox" name="grp" value="${g.id}" ${u && state.groupMembers.some((m) => m.group_id === g.id && m.user_id === u.id) ? 'checked' : ''}><span>${esc(g.name)}</span></label>`).join('')}</div></fieldset>` : ''}
-    <label class="check" style="margin-top:var(--s3)"><input type="checkbox" name="can_see_kpis" ${u?.can_see_kpis ? 'checked' : ''}><span>${esc(t('canSeeKpis'))}</span></label>
-    <p class="small muted">${esc(t('canSeeKpisHint'))}</p>
     <fieldset style="margin-top:var(--s5)"><legend>${esc(t('projectMembership'))}</legend>
       <p class="small muted" style="margin-bottom:var(--s3)">${esc(t('roleHelp'))} ${esc(t('jphRoleHint'))}</p>
       <div class="member-grid">${[...state.projects.filter((p) => !p.is_global), ...state.projects.filter((p) => p.is_global)].map((p) => `<div class="row${p.is_global ? ' jph-role' : ''}"><span><strong>${esc(p.code)}</strong> <span class="muted small">${esc(p.is_global ? t('jphAllProjects') : p.name)}</span></span>
-        <label class="sr" for="pr-${p.id}">${esc(t('role'))} ${esc(p.code)}</label><select class="input" id="pr-${p.id}" data-project="${p.id}">${opts(p.id)}</select></div>`).join('') || `<p class="muted small">${esc(t('noResults'))}</p>`}</div>
+        <span class="row" style="gap:var(--s3)"><label class="check small" title="${esc(t('kpiTickHint'))}"><input type="checkbox" data-kpi="${p.id}" ${kpiOf(p.id) ? 'checked' : ''} ${roleOf(p.id) ? '' : 'disabled'}><span>${icon('chart')}${esc(t('kpis'))}</span></label>
+        <label class="sr" for="pr-${p.id}">${esc(t('role'))} ${esc(p.code)}</label><select class="input" id="pr-${p.id}" data-project="${p.id}">${opts(p.id)}</select></span></div>`).join('') || `<p class="muted small">${esc(t('noResults'))}</p>`}</div>
+      <p class="small muted" style="margin-top:var(--s2)">${esc(t('canSeeKpisHint'))}</p>
     </fieldset>
     <div class="dialog-foot">${u && !self ? `<button class="btn danger" type="button" id="delUser" style="margin-inline-end:auto">${icon('trash')}${esc(t('delete'))}</button>` : ''}<button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');
+    // KPIs tick: only with a role; choosing Manager ticks it (can be unticked).
+    f.querySelectorAll('[data-project]').forEach((sel) => sel.addEventListener('change', () => {
+      const k = f.querySelector(`[data-kpi="${sel.dataset.project}"]`); if (!k) return;
+      k.disabled = !sel.value; if (!sel.value) k.checked = false; if (sel.value === 'manager') k.checked = true;
+    }));
     d.querySelector('#delUser')?.addEventListener('click', async () => {
       if (!(await confirmDialog(t('confirmDeleteUser', { n: u.full_name || u.username }), t('delete'), true))) return;
       const { error } = await sb.rpc('admin_delete_user', { p_user: u.id });
@@ -634,12 +641,11 @@ function userDialog(u, roles, pane) {
           if (del.length) { const r = await sb.from('user_group_members').delete().eq('user_id', uid).in('group_id', del); if (r.error) throw r.error; }
           state.groupMembers = [...state.groupMembers.filter((m) => !(m.user_id === uid && del.includes(m.group_id))), ...add];
         }
-        if (Boolean(u?.can_see_kpis) !== el.can_see_kpis.checked) { const r = await sb.rpc('admin_set_kpi_access', { p_user: uid, p_on: el.can_see_kpis.checked }); if (r.error) throw r.error; }
         // A password set here is temporary: the user changes it at the next sign-in (except your own).
         // Project roles: only write what changed.
-        const wanted = [...f.querySelectorAll('[data-project]')].map((s) => ({ project_id: Number(s.dataset.project), role: s.value }));
+        const wanted = [...f.querySelectorAll('[data-project]')].map((s) => ({ project_id: Number(s.dataset.project), role: s.value, can_see_kpis: Boolean(f.querySelector(`[data-kpi="${s.dataset.project}"]`)?.checked) }));
         const removed = wanted.filter((w) => !w.role && roleOf(w.project_id)).map((w) => w.project_id);
-        const upserts = wanted.filter((w) => w.role && w.role !== roleOf(w.project_id)).map((w) => ({ ...w, user_id: uid }));
+        const upserts = wanted.filter((w) => w.role && (w.role !== roleOf(w.project_id) || w.can_see_kpis !== kpiOf(w.project_id))).map((w) => ({ ...w, user_id: uid }));
         if (removed.length) { const r = await sb.from('project_members').delete().eq('user_id', uid).in('project_id', removed); if (r.error) throw r.error; }
         if (upserts.length) { const r = await sb.from('project_members').upsert(upserts, { onConflict: 'project_id,user_id' }); if (r.error) throw r.error; }
         let mailed = false;
