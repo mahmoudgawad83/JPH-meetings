@@ -145,7 +145,7 @@ export function validate(form, rules) {
 // ───────── Access ─────────
 export const isAdmin = () => state.profile?.role === 'admin';
 // KPI page and dashboard KPI sections: administrators and people ticked in Admin › Users (KPIs stay visible in meetings).
-export const canSeeKpis = () => isAdmin() || Boolean(state.profile?.can_see_kpis);
+export const canSeeKpis = () => isAdmin() || Boolean(state.profile?.can_see_kpis) || state.memberships.some((m) => m.role === 'manager'); // Managers: always
 // Role in a project: its own membership, else the JPH role (a JPH membership = the same role in every project).
 export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role
   || state.memberships.find((m) => state.projects.find((p) => p.id === m.project_id)?.is_global)?.role || null);

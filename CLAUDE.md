@@ -104,7 +104,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   (`can_create_meeting`). Owners who do not manage the project may raise actions in the meeting and review follow-up
   (`update_action_status` is security definer, scoped to actions the meeting follows up). Meeting mode roles: owner / note /
   view; non-owners follow the owner's current item read-only (`isMeetingOwner`, `canNoteMeeting`, `canCreateMeeting` in core.js).
-- KPI access: `profiles.can_see_kpis` (Admin › Users, `admin_set_kpi_access`); `canSeeKpis()` in core.js gates the KPIs page,
+- KPI access: `profiles.can_see_kpis` (Admin › Users, `admin_set_kpi_access`); `canSeeKpis()` in core.js (admins, ticked people, any Manager) gates the KPIs page,
   menu entry and dashboard KPI sections (UI only: everyone still reads the KPIs of their meetings and minutes).
 - KPIs per meeting: `kpi_ids` (null = all daily KPIs) + `show_sap` on `meeting_series` and `meetings` (`kpiPicker` /
   `readKpiPick` in meetings.js; filtered in run mode, `loadMeeting` and `jobs/lib/data.mjs`). With KPIs the agenda starts
