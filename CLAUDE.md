@@ -145,3 +145,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - App name (2026-12): "JESA AM BU Meetings" in both languages (`appName` and `mail*` texts in i18n.js, index.html, manifest,
   e-mail sender fallback). JPH = the site: `siteBadge()` in core.js shows the JPH (global project code) badge after the
   name for admins and anyone with a membership. "JPH level" labels keep their meaning (all JPH projects).
+- Meetings calendar: Meetings › Calendar tab (`renderCalendar` in meetings.js, `?tab=calendar&month=YYYY-MM&day=YYYY-MM-DD`):
+  Monday-first month grid, chips by status (planned / in progress / closed), +n more, the chosen day's list below; on phones
+  the chips become dots. Uses the normal meetings query, so it shows only what the person may see.

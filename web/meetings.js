@@ -45,7 +45,7 @@ const isSafetyLine = (title) => /(^|[^\p{L}])(hse|safety|s[ée]curit[ée])(?![\p
 
 // ───────── Meetings list ─────────
 export async function renderMeetings(params) {
-  const tab = params.get('tab') === 'past' ? 'past' : 'upcoming';
+  const tab = ['past', 'calendar'].includes(params.get('tab')) ? params.get('tab') : 'upcoming';
   const projects = projectsForList();
   const pf = Number(params.get('project')) || null;
   const canCreate = meetingProjects().length > 0;
@@ -55,12 +55,13 @@ export async function renderMeetings(params) {
         ${canCreate ? `<button class="btn primary" type="button" id="newMeeting">${icon('plus')}${esc(t('newMeeting'))}</button>` : ''}
       </div></div>
     <div class="row wrap" style="justify-content:space-between;align-items:flex-end;margin-bottom:var(--s4)">
-      <nav class="tabs" style="margin:0;border:0">${['upcoming', 'past'].map((k) => `<a href="#/meetings?tab=${k}${pf ? `&project=${pf}` : ''}"${k === tab ? ' aria-current="page"' : ''}>${esc(t(k === 'upcoming' ? 'upcomingTab' : 'pastTab'))}</a>`).join('')}</nav>
+      <nav class="tabs" style="margin:0;border:0">${['upcoming', 'past', 'calendar'].map((k) => `<a href="#/meetings?tab=${k}${pf ? `&project=${pf}` : ''}"${k === tab ? ' aria-current="page"' : ''}>${k === 'calendar' ? icon('calendar') : ''}${esc(t({ upcoming: 'upcomingTab', past: 'pastTab', calendar: 'calendarTab' }[k]))}</a>`).join('')}</nav>
       ${projects.length > 1 ? `<label class="field" style="min-width:200px"><span class="sr">${esc(t('project'))}</span><select class="input" id="mp"><option value="">${esc(t('allProjects'))}</option>${projects.map((p) => `<option value="${p.id}" ${p.id === pf ? 'selected' : ''}>${esc(projectLabel(p))}</option>`).join('')}</select></label>` : ''}
     </div>
     <div id="mlist" class="stack-sm"><p class="muted">…</p></div>`);
   document.getElementById('mp')?.addEventListener('change', (e) => { location.hash = `#/meetings?tab=${tab}${e.target.value ? `&project=${e.target.value}` : ''}`; });
   document.getElementById('newMeeting')?.addEventListener('click', () => newMeetingDialog(pf));
+  if (tab === 'calendar') return renderCalendar(params, pf);
   const since = new Date(); since.setHours(0, 0, 0, 0);
   let x = sb.from('meetings').select('*');
   if (pf) x = x.eq('project_id', pf);
@@ -81,6 +82,60 @@ export async function renderMeetings(params) {
       <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')}${blocLabel(m) ? ` · ${esc(blocLabel(m))}` : ''}${m.location ? ` · ${esc(m.location)}` : ''} · ${esc(t('chair'))}: ${esc(personName(m.chair_id))}</span></span>
       ${mtgBadge(m)}</a>`;
   }).join('');
+}
+
+// ───────── Calendar: month grid (Monday first) + the chosen day's meetings ─────────
+async function renderCalendar(params, pf) {
+  const box = document.getElementById('mlist');
+  const todayIso = today();
+  const month = /^\d{4}-\d{2}$/.test(params.get('month') || '') ? params.get('month') : todayIso.slice(0, 7);
+  const [y, mo] = month.split('-').map(Number);
+  const first = new Date(y, mo - 1, 1);
+  const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7)); // Monday on or before the 1st
+  const days = Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+  const end = new Date(days[41]); end.setDate(end.getDate() + 1);
+  let sel = params.get('day') || (todayIso.slice(0, 7) === month ? todayIso : isoDate(first));
+  let x = sb.from('meetings').select('*').gte('starts_at', start.toISOString()).lt('starts_at', end.toISOString()).order('starts_at');
+  if (pf) x = x.eq('project_id', pf);
+  live(['meetings'], () => renderMeetings(params));
+  const rows = await q(x);
+  if (!document.getElementById('mlist')) return;
+  const byDay = new Map();
+  for (const m of rows) { const k = isoDate(new Date(m.starts_at)); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(m); }
+  const shift = (n) => { const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+  const href = (o) => { const u = new URLSearchParams({ tab: 'calendar', month, ...(pf ? { project: pf } : {}), ...o }); return `#/meetings?${u}`; };
+  const monthName = first.toLocaleDateString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { month: 'long', year: 'numeric' });
+  const wd = Array.from({ length: 7 }, (_, i) => new Date(2026, 0, 5 + i).toLocaleDateString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { weekday: 'short' }));
+  const chip = (m) => `<a class="cal-chip st-${m.status}" href="#/meeting/${m.id}" title="${esc(`${fmtTime(m.starts_at)} ${m.title}`)}"><b class="num">${esc(fmtTime(m.starts_at))}</b> ${esc(m.title)}</a>`;
+  const dayList = () => {
+    const list = byDay.get(sel) || [];
+    return `<h2 class="day-head">${esc(fmtDateLong(`${sel}T12:00:00`))}</h2>${list.length ? list.map((m) => `<a class="list-card" href="#/meeting/${m.id}">
+      <span class="time-chip num">${esc(fmtTime(m.starts_at))}</span>
+      <span class="grow"><strong>${esc(m.title)}</strong><span class="small muted" style="display:block">${esc(projectById(m.project_id)?.code || '')}${blocLabel(m) ? ` · ${esc(blocLabel(m))}` : ''}${m.location ? ` · ${esc(m.location)}` : ''} · ${esc(t('chair'))}: ${esc(personName(m.chair_id))}</span></span>
+      ${mtgBadge(m)}</a>`).join('') : `<div class="card flat empty small">${icon('calendar')}<p>${esc(t('calNoMeeting'))}</p></div>`}`;
+  };
+  box.innerHTML = `<div class="cal-head"><div class="row" style="gap:var(--s2)">
+      <a class="btn icon-btn" href="${href({ month: shift(-1), day: '' })}" aria-label="${esc(t('previous'))}">${icon('back')}</a>
+      <h2 class="cal-title">${esc(monthName.charAt(0).toUpperCase() + monthName.slice(1))}</h2>
+      <a class="btn icon-btn cal-next" href="${href({ month: shift(1), day: '' })}" aria-label="${esc(t('next'))}">${icon('back')}</a></div>
+      <a class="btn" href="${href({ month: todayIso.slice(0, 7), day: todayIso })}">${esc(t('today'))}</a></div>
+    <div class="cal" role="grid" aria-label="${esc(monthName)}">
+      ${wd.map((w) => `<div class="cal-wd" role="columnheader">${esc(w)}</div>`).join('')}
+      ${days.map((d) => { const k = isoDate(d), list = byDay.get(k) || [];
+        return `<div class="cal-day${d.getMonth() !== mo - 1 ? ' out' : ''}${k === todayIso ? ' today' : ''}${k === sel ? ' sel' : ''}" role="gridcell" data-day="${k}">
+          <button type="button" class="cal-num" data-pick="${k}" aria-label="${esc(fmtDateLong(`${k}T12:00:00`))}${list.length ? ` · ${list.length}` : ''}">${d.getDate()}</button>
+          <div class="cal-chips">${list.slice(0, 3).map(chip).join('')}${list.length > 3 ? `<button type="button" class="cal-more" data-pick="${k}">+${list.length - 3}</button>` : ''}</div>
+          ${list.length ? `<span class="cal-dots" aria-hidden="true">${list.slice(0, 4).map((m) => `<i class="st-${m.status}"></i>`).join('')}</span>` : ''}</div>`; }).join('')}
+    </div>
+    <div class="cal-legend small muted"><span><i class="st-planned"></i>${esc(t('mtg_planned'))}</span><span><i class="st-in_progress"></i>${esc(t('mtg_in_progress'))}</span><span><i class="st-closed"></i>${esc(t('mtg_closed'))}</span></div>
+    <div id="calDay" class="stack-sm" style="margin-top:var(--s4)">${dayList()}</div>`;
+  box.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => {
+    sel = b.dataset.pick;
+    box.querySelectorAll('.cal-day.sel').forEach((c) => c.classList.remove('sel'));
+    box.querySelector(`.cal-day[data-day="${sel}"]`)?.classList.add('sel');
+    box.querySelector('#calDay').innerHTML = dayList();
+    history.replaceState(null, '', href({ day: sel }));
+  }));
 }
 
 // ───────── New meeting ─────────
