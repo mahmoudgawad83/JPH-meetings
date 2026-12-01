@@ -156,3 +156,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `send_action_reminder(action, users[], emails[], message)` → `email_requests` kind `action_reminder` (`action_id`, `to_users`,
   `recipients` = extra addresses, `message`), max 5 per action per day (`TOO_MANY_REMINDERS`), history line "Reminder: …"
   (shown translated). Sent by `processActionReminders` in jobs/run.mjs (one mail per person in their language, reply-to = sender).
+- Attendance list = invitees only (`invitees(attendance)` in meetings.js: the attendance rows created from the series' usual
+  attendees + people added with "Add / remove people" (`inviteDialog`, project members / everyone for JPH level; new = present,
+  unticked = row deleted)). Same list in the meeting-mode attendance dialog.

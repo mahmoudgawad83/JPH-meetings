@@ -152,6 +152,31 @@ async function renderCalendar(params, pf) {
 }
 
 // ───────── New meeting ─────────
+// People invited to a meeting = its attendance rows (series' usual attendees at creation + people added), by name.
+const invitees = (attendance) => [...new Set(attendance.map((a) => a.user_id))].sort((a, b) => (personName(a) || '').localeCompare(personName(b) || ''));
+// "Add / remove people": pick from the project's members (everyone for JPH level); new people are marked present.
+async function inviteDialog(m, current, onDone) {
+  const members = await projectMembers(m.project_id);
+  const list = [...new Map([...members.map((p) => [p.id, p]), ...current.filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()];
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('invitePeople'), esc(m.title))}
+    <p class="small muted" style="margin:0">${esc(t('invitePeopleHint'))}</p>
+    ${pickerSearch('inv')}${groupChips('inv')}<div class="check-grid picker">${personChecks(list, 'inv', current)}</div>
+    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form');
+    bindGroupChips(d); bindPickers(d);
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const ticked = [...f.querySelectorAll('[name=inv]:checked')].map((c) => c.value);
+      const add = ticked.filter((x) => !current.includes(x)), remove = current.filter((x) => !ticked.includes(x));
+      busy(f.querySelector('[type=submit]'), async () => {
+        if (add.length) await q(sb.from('attendance').insert(add.map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }))).select('meeting_id'));
+        if (remove.length) await q(sb.from('attendance').delete().eq('meeting_id', m.id).in('user_id', remove).select('meeting_id'));
+        d.close(); toast(t('saved')); onDone?.();
+      });
+    };
+  }, 'wide');
+}
+
 // Creates the meeting, its agenda (follow-up first, then the series template), usual attendees and guests.
 async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective, bloc_ids, kpi_ids, show_sap }) {
   const m = await q(sb.from('meetings').insert({
@@ -400,7 +425,8 @@ export async function renderMeeting(id) {
     return t('minutesQueued');
   };
   const attOf = (uid) => attendance.find((a) => a.user_id === uid)?.status || '';
-  const people = [...new Set([...members.map((x) => x.id), ...attendance.map((a) => a.user_id)])];
+  // Only the people invited to this meeting (usual attendees of the series + anyone added here).
+  const people = invitees(attendance);
   const reviewedIds = new Set(reviews.map((r) => r.action_id));
   const present = attendance.filter((a) => a.status === 'present').length;
   const totalMin = agenda.reduce((s, i) => s + (i.duration_min || 0), 0);
@@ -446,10 +472,10 @@ export async function renderMeeting(id) {
         ${m.notes ? `<div><h3 class="small muted">${esc(t('generalNotes'))}</h3><p class="notes">${esc(m.notes)}</p></div>` : ''}
       </section>
       <section class="card stack">
-        <div class="row" style="justify-content:space-between"><h2>${esc(t('attendance'))}</h2><span class="small muted" id="presentCount">${esc(t('presentOf', { n: present, total: people.length }))}</span></div>
+        <div class="row" style="justify-content:space-between"><h2>${esc(t('attendance'))}</h2><span class="row" style="gap:var(--s2)"><span class="small muted" id="presentCount">${esc(t('presentOf', { n: present, total: people.length }))}</span>${editable ? `<button class="btn sm" type="button" id="invite">${icon('users')}${esc(t('invitePeople'))}</button>` : ''}</span></div>
         <div class="att-list">${people.map((uid) => `<div class="att-row"><span class="avatar sm" aria-hidden="true">${esc((personName(uid) || '?').split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span><span class="grow">${esc(personName(uid))}</span>
           ${editable ? `<div class="seg mini" role="radiogroup" aria-label="${esc(personName(uid))}">${['present', 'absent', 'excused'].map((s) => `<label><input type="radio" name="att-${uid}" value="${s}" data-att="${uid}" ${attOf(uid) === s ? 'checked' : ''}><span>${esc(t(`att_${s}`))}</span></label>`).join('')}</div>`
-            : `<span class="small ${attOf(uid) === 'present' ? '' : 'muted'}">${esc(attOf(uid) ? t(`att_${attOf(uid)}`) : '—')}</span>`}</div>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`}</div>
+            : `<span class="small ${attOf(uid) === 'present' ? '' : 'muted'}">${esc(attOf(uid) ? t(`att_${attOf(uid)}`) : '—')}</span>`}</div>`).join('') || `<p class="small muted">${esc(t('noInvitees'))}</p>`}</div>
         <div class="guests"><h3>${esc(t('guests'))} <span class="muted small">(${guests.length})</span></h3><p class="small muted">${esc(t('guestsIntro'))}</p>
           <ul class="guest-list">${guests.map((g) => `<li><span class="grow"><strong>${esc(g.name)}</strong>${g.company ? ` · ${esc(g.company)}` : ''}<span class="small muted" style="display:block">${[g.email, g.phone].filter(Boolean).map(esc).join(' · ')}</span></span>
             ${editable ? `<button class="btn ghost icon-btn sm" type="button" data-edit-guest="${g.id}" aria-label="${esc(t('edit'))} ${esc(g.name)}">${icon('edit')}</button><button class="btn ghost icon-btn sm" type="button" data-del-guest="${g.id}" aria-label="${esc(t('delete'))} ${esc(g.name)}">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
@@ -510,6 +536,7 @@ export async function renderMeeting(id) {
     });
   });
   if (!editable) return;
+  document.getElementById('invite')?.addEventListener('click', () => inviteDialog(m, people, reload));
   // Guests (attendees without a login)
   const gf = document.getElementById('addGuest');
   gf.onsubmit = (e) => {
@@ -897,10 +924,10 @@ export async function renderRun(id) {
     }, 'narrow');
   }
   async function attendanceDialog() {
-    const members = await projectMembers(data.m.project_id);
-    const ids = [...new Set([...members.map((x) => x.id), ...data.attendance.map((a) => a.user_id)])];
+    const ids = invitees(data.attendance);
     const st = (uid) => data.attendance.find((a) => a.user_id === uid)?.status || '';
     openDialog(`<div class="stack" style="padding:var(--s5)">${dialogHead(t('attendance'))}
+      <div class="row" style="justify-content:flex-end"><button class="btn sm" type="button" id="inviteRun">${icon('users')}${esc(t('invitePeople'))}</button></div>
       <div class="att-list">${ids.map((uid) => `<div class="att-row"><span class="grow">${esc(personName(uid))}</span><div class="seg mini" role="radiogroup" aria-label="${esc(personName(uid))}">${['present', 'absent', 'excused'].map((s) => `<label><input type="radio" name="a-${uid}" value="${s}" data-att="${uid}" ${st(uid) === s ? 'checked' : ''}><span>${esc(t(`att_${s}`))}</span></label>`).join('')}</div></div>`).join('')}</div>
       ${data.guests.length ? `<h3 style="margin-top:var(--s4)">${esc(t('guests'))}</h3><ul class="guest-list">${data.guests.map((g) => `<li>${esc(g.name)}${g.company ? ` · <span class="muted">${esc(g.company)}</span>` : ''}</li>`).join('')}</ul>` : ''}
       <div class="dialog-foot"><button class="btn primary" type="button" data-close>${esc(t('done'))}</button></div></div>`, (d) => {
@@ -908,6 +935,7 @@ export async function renderRun(id) {
         const { error } = await sb.from('attendance').upsert({ meeting_id: id, user_id: r.dataset.att, status: r.value }, { onConflict: 'meeting_id,user_id' });
         if (error) fail(error);
       }));
+      d.querySelector('#inviteRun').onclick = () => { d.close(); inviteDialog(data.m, ids, async () => { await refresh(); attendanceDialog(); }); };
       d.addEventListener('close', refresh);
     });
   }
