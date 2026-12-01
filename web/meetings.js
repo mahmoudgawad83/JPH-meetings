@@ -382,7 +382,7 @@ export async function renderMeeting(id) {
             : `<span class="small ${attOf(uid) === 'present' ? '' : 'muted'}">${esc(attOf(uid) ? t(`att_${attOf(uid)}`) : '—')}</span>`}</div>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`}</div>
         <div class="guests"><h3>${esc(t('guests'))} <span class="muted small">(${guests.length})</span></h3><p class="small muted">${esc(t('guestsIntro'))}</p>
           <ul class="guest-list">${guests.map((g) => `<li><span class="grow"><strong>${esc(g.name)}</strong>${g.company ? ` · ${esc(g.company)}` : ''}<span class="small muted" style="display:block">${[g.email, g.phone].filter(Boolean).map(esc).join(' · ')}</span></span>
-            ${editable ? `<button class="btn ghost icon-btn sm" type="button" data-del-guest="${g.id}" aria-label="${esc(t('delete'))} ${esc(g.name)}">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
+            ${editable ? `<button class="btn ghost icon-btn sm" type="button" data-edit-guest="${g.id}" aria-label="${esc(t('edit'))} ${esc(g.name)}">${icon('edit')}</button><button class="btn ghost icon-btn sm" type="button" data-del-guest="${g.id}" aria-label="${esc(t('delete'))} ${esc(g.name)}">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
           ${editable ? `<form class="guest-form" id="addGuest" novalidate>
             <label class="field"><span class="sr">${esc(t('name'))}</span><input class="input" name="name" placeholder="${esc(t('name'))}"></label>
             <label class="field"><span class="sr">${esc(t('company'))}</span><input class="input" name="company" placeholder="${esc(t('companyPh'))}"></label>
@@ -450,6 +450,28 @@ export async function renderMeeting(id) {
       reload();
     });
   };
+  // Edit a guest (name, company, e-mail, phone).
+  $app.querySelectorAll('[data-edit-guest]').forEach((b) => (b.onclick = () => {
+    const g = guests.find((x) => x.id === b.dataset.editGuest || String(x.id) === b.dataset.editGuest); if (!g) return;
+    openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('editGuest'), esc(g.name))}
+      <div class="form-grid two">
+        <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" name="name" value="${esc(g.name || '')}"></label>
+        <label class="field"><span class="lbl">${esc(t('company'))}</span><input class="input" name="company" value="${esc(g.company || '')}" placeholder="${esc(t('companyPh'))}"></label>
+        <label class="field"><span class="lbl">${esc(t('email'))}</span><input class="input" type="email" name="email" value="${esc(g.email || '')}"></label>
+        <label class="field"><span class="lbl">${esc(t('phone'))}</span><input class="input" type="tel" name="phone" value="${esc(g.phone || '')}"></label>
+      </div>
+      <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
+      const f = d.querySelector('form'), el = f.elements;
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        if (!validate(f, { name: (v) => (v ? '' : t('required')), email: (v) => (v && !EMAIL_RE.test(v) ? t('badEmail') : '') })) return;
+        busy(f.querySelector('[type=submit]'), async () => {
+          await q(sb.from('meeting_guests').update({ name: el.name.value.trim(), company: el.company.value.trim(), email: el.email.value.trim(), phone: el.phone.value.trim() }).eq('id', g.id).select('id'));
+          d.close(); toast(t('saved')); reload();
+        });
+      };
+    });
+  }));
   $app.querySelectorAll('[data-del-guest]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('meeting_guests').delete().eq('id', b.dataset.delGuest); if (error) fail(error); else reload(); }));
   // Attendance: saved on every change.
   $app.querySelectorAll('[data-att]').forEach((r) => (r.onchange = async () => {
