@@ -26,7 +26,7 @@ const COLS = {
 };
 // "Planning, HSE" → names (comma or semicolon); "None" removes every group.
 const splitGroups = (txt) => String(txt || '').split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
-const ROLE = { chair: 'chair', animateur: 'chair', president: 'chair', planner: 'planner', planificateur: 'planner', member: 'member', membre: 'member' };
+const ROLE = { manager: 'manager', gestionnaire: 'manager', directeur: 'manager', chair: 'chair', animateur: 'chair', president: 'chair', planner: 'planner', planificateur: 'planner', member: 'member', membre: 'member' };
 const NONE = ['none', 'aucun', 'no', 'non', '-', '—', 'x'];
 // Project columns, then JPH (a JPH role = the same role in every project).
 const projectsForRoles = () => state.projects.slice().sort((a, b) => Number(a.is_global) - Number(b.is_global) || a.code.localeCompare(b.code));
@@ -45,7 +45,7 @@ export async function exportUsers() {
   const [users, members, groups, gm] = await Promise.all([q(sb.from('profiles').select('*').order('full_name')), q(sb.from('project_members').select('*')),
     q(sb.from('user_groups').select('*').order('position').order('name')).catch(() => []), q(sb.from('user_group_members').select('*')).catch(() => [])]);
   const projects = projectsForRoles();
-  const roleLabel = { chair: 'Chair', planner: 'Planner', member: 'Member' };
+  const roleLabel = { manager: 'Manager', chair: 'Chair', planner: 'Planner', member: 'Member' };
   const wb = new window.ExcelJS.Workbook();
   const ws = wb.addWorksheet('Users', { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = [
@@ -58,7 +58,7 @@ export async function exportUsers() {
     ws.addRow({ username: u.username, full_name: u.full_name, email: u.email, language: u.language, company: u.company, phone: u.phone, admin: u.role === 'admin' ? 'yes' : '', groups: groups.filter((g) => gm.some((m) => m.group_id === g.id && m.user_id === u.id)).map((g) => g.name).join(', '),
       ...Object.fromEntries(projects.map((p) => [`p${p.id}`, roleLabel[members.find((m) => m.user_id === u.id && m.project_id === p.id)?.role] || ''])) });
   }
-  const roleList = '"Chair,Planner,Member,None"';
+  const roleList = '"Manager,Chair,Planner,Member,None"';
   for (let r = 2; r <= Math.max(200, users.length + 100); r++) {
     ws.getCell(r, 4).dataValidation = { type: 'list', allowBlank: true, formulae: ['"fr,en"'] };
     ws.getCell(r, 7).dataValidation = { type: 'list', allowBlank: true, formulae: ['"yes,no"'] };

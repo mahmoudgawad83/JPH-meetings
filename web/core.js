@@ -149,7 +149,9 @@ export const canSeeKpis = () => isAdmin() || Boolean(state.profile?.can_see_kpis
 // Role in a project: its own membership, else the JPH role (a JPH membership = the same role in every project).
 export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.find((m) => m.project_id === projectId)?.role
   || state.memberships.find((m) => state.projects.find((p) => p.id === m.project_id)?.is_global)?.role || null);
-export const canManage = (projectId) => ['admin', 'chair', 'planner'].includes(myRole(projectId));
+export const canManage = (projectId) => ['admin', 'manager', 'chair', 'planner'].includes(myRole(projectId));
+// Sees everything of the project (else only what is relevant: own actions, series they are part of).
+export const canSeeAll = (projectId) => ['admin', 'manager'].includes(myRole(projectId));
 export const activeProjects = () => state.projects.filter((p) => p.active && !p.is_global);
 // The JPH-level "project": actions for all projects and blocs (numbered JPH-0001…).
 export const globalProject = () => state.projects.find((p) => p.is_global) || null;
@@ -181,6 +183,27 @@ export function groupChips(inputName) {
   if (!state.groups.length) return '';
   return `<div class="chips group-chips" data-for="${inputName}"><span class="small muted">${esc(t('addGroup'))}</span>${state.groups.map((g) => `<button type="button" class="chip" data-add-group="${g.id}">${icon('users')}${esc(g.name)}</button>`).join('')}</div>`;
 }
+// Long name lists: a search box + "n selected" above a .check-grid; ticked people listed first (see personChecks).
+const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function pickerSearch(name) {
+  return `<div class="picker-tools"><label class="field grow"><span class="sr">${esc(t('search'))}</span><input class="input sm" type="search" data-pick-search="${name}" placeholder="${esc(t('searchName'))}"></label><span class="small muted" data-pick-count="${name}"></span></div>`;
+}
+export function personChecks(list, name, selected = []) {
+  const sel = new Set(selected);
+  const sorted = [...list].sort((a, b) => Number(sel.has(b.id)) - Number(sel.has(a.id)) || (a.full_name || a.username || '').localeCompare(b.full_name || b.username || ''));
+  return sorted.map((m) => `<label class="check small" data-pick="${esc(fold(`${m.full_name || ''} ${m.username || ''} ${m.company || ''}`))}"><input type="checkbox" name="${name}" value="${m.id}" ${sel.has(m.id) ? 'checked' : ''}><span>${esc(m.full_name || m.username)}</span></label>`).join('')
+    || `<p class="small muted">${esc(t('noMembers'))}</p>`;
+}
+export function bindPickers(root) {
+  const count = (name) => { const c = root.querySelector(`[data-pick-count="${name}"]`); if (c) c.textContent = t('nSelected', { n: root.querySelectorAll(`[name="${name}"]:checked`).length }); };
+  root.querySelectorAll('[data-pick-search]').forEach((inp) => {
+    const name = inp.dataset.pickSearch;
+    inp.oninput = () => { const q = fold(inp.value.trim()); root.querySelectorAll(`[name="${name}"]`).forEach((c) => { const l = c.closest('[data-pick]'); if (l) l.hidden = Boolean(q) && !l.dataset.pick.includes(q); }); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+    count(name);
+  });
+  root.addEventListener('change', (e) => { if (e.target.matches?.('input[type=checkbox][name]')) count(e.target.name); });
+}
 export function bindGroupChips(root) {
   root.querySelectorAll('.group-chips').forEach((box) => box.querySelectorAll('[data-add-group]').forEach((b) => (b.onclick = () => {
     const ids = new Set(groupMemberIds(Number(b.dataset.addGroup)));
@@ -203,11 +226,11 @@ export const seriesFor = (projectId) => state.series.filter((s) => s.active !== 
 export const managedProjects = () => activeProjects().filter((p) => canManage(p.id));
 // Projects a meeting / series can be organised for: the managed projects, plus the JPH level (administrators).
 // New meetings and series: chairs and administrators (JPH level: administrators).
-export const canCreateMeeting = (projectId) => isAdmin() || myRole(projectId) === 'chair';
+export const canCreateMeeting = (projectId) => isAdmin() || ['manager', 'chair'].includes(myRole(projectId));
 export const meetingProjects = () => [...activeProjects().filter((p) => canCreateMeeting(p.id)), ...(globalProject() && canCreateMeeting(globalProject().id) ? [globalProject()] : [])];
 // Meeting owners edit, invite, start, run and close it; owners and the project's chairs take notes, decisions and actions.
 export const isMeetingOwner = (m) => isAdmin() || (m?.owner_ids || []).includes(state.profile?.id) || m?.chair_id === state.profile?.id;
-export const canNoteMeeting = (m) => isMeetingOwner(m) || myRole(m?.project_id) === 'chair';
+export const canNoteMeeting = (m) => isMeetingOwner(m) || ['manager', 'chair'].includes(myRole(m?.project_id));
 export const projectLabel = (p) => (p?.is_global ? t('jphLevelOption') : `${p?.code || ''} · ${p?.name || ''}`);
 // JPH-level meetings: the follow-up also covers the open actions of the ticked blocs (any project); none = JPH-level only.
 export function jphBlocChecks(selected = [], name = 'bloc') {

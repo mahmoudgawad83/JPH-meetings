@@ -18,7 +18,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Reminder time, weekly summary day/time, sender name: Admin › Settings
 - Design: UI UX Pro Max skill data → `design-system/MASTER.md`. LIGHT THEME ONLY, no dark colours.
 - Pushes go straight to `main` (GitHub Pages deploys from it)
-- Roles (Admin; per project Chair / Planner / Member) are a working proposal, to be reviewed later
+- Roles: Admin (JPH Director, PMO) sees everything; per project Manager (site manager: sees all of the project) / Chair /
+  Planner / Member. Everyone below Manager sees only what is relevant to them (own actions, series they are part of)
 - People lists the user shares: prepare an import file and have it reviewed against the real accounts (import preview
   matches username, e-mail, then full name); welcome e-mails are sent only after the user's review (never at import)
 
@@ -131,3 +132,9 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   same in `jobs/lib/data.mjs`). `actions_view.series_name`. Actions page: Series filter, "Group by" series (default) /
   project / owner / none (`grouped`), series on rows / cards / dialog (`seriesFor`, `seriesLabel`, `state.series`,
   `refreshSeries` in core.js); Series column in exports (PDF/Word widths by column key); series chosen in the action import.
+- Visibility (Build 21): role `manager` (project or JPH) = `can_see_all` (sees everything of the project; also can_manage /
+  can_create_meeting). Others: RLS via `my_series_ids()` (owner, usual attendee, viewer, creator, group in `viewer_group_ids`,
+  or attendee / owner / chair of one of its meetings), `can_see_meeting`, `can_see_action` (own, created, its series, its
+  meeting, or no series and followed up by one of my series by project / bloc). `meeting_series.viewer_ids` /
+  `viewer_group_ids` = "Who else can see this series"; `created_by` on series. Pickers: `pickerSearch` / `personChecks` /
+  `bindPickers` in core.js (search, ticked first, count).

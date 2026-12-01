@@ -160,7 +160,7 @@ async function accountEmail(req) {
     const mem = must(await sb.from('project_members').select('project_id, role').eq('user_id', u.id));
     const prj = mem.length ? must(await sb.from('projects').select('id, code, name, active, is_global').in('id', mem.map((m) => m.project_id))) : [];
     const roles = mem.map((m) => ({ role: m.role, projects: prj.find((x) => x.id === m.project_id) })).filter((r) => r.projects?.active);
-    const roleName = { chair: tl('roleChair'), planner: tl('rolePlanner'), member: tl('roleMember') };
+    const roleName = { manager: tl('roleManager'), chair: tl('roleChair'), planner: tl('rolePlanner'), member: tl('roleMember') };
     subject = tl(req.kind === 'welcome' ? 'mailWelcomeSubject' : 'mailTempSubject'); title = tl(req.kind === 'welcome' ? 'mailWelcomeTitle' : 'mailTempTitle');
     body = [p(esc(tl('mailHello', { n: first }))), p(esc(tl(req.kind === 'welcome' ? 'mailWelcomeIntro' : 'mailTempIntro'))),
       table([], [[`<b>${esc(tl('username'))}</b>`, `<span style="font-family:Consolas,monospace;font-size:15px">${esc(u.username)}</span>`],

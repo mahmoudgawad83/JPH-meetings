@@ -835,3 +835,11 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .act-group[open] > summary::before { transform: rotate(90deg); }
 .act-group > .table-wrap, .act-group > .stack-sm { margin: 0 var(--s2) var(--s2); }
 .series-tag svg, .kb-eq svg, .actions-table .small svg { width: 13px; height: 13px; vertical-align: -2px; margin-inline-end: 3px; }
+
+/* Name pickers: search + count, scrollable list */
+.picker-tools { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s2); }
+.picker-tools .input { min-height: 38px; }
+.check-grid.picker { max-height: 260px; overflow: auto; padding: 4px 2px; }
+.check-grid.picker [hidden] { display: none; }
+.vis-box { border: 1px solid var(--border); border-radius: var(--r-sm, 8px); padding: var(--s3) var(--s4); background: var(--surface, #fff); }
+.vis-box > summary { cursor: pointer; }

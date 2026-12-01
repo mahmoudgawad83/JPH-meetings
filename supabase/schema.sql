@@ -1564,6 +1564,103 @@ end $$;
 revoke execute on function public.update_action_status(uuid,text,date,text,uuid) from public, anon;
 grant execute on function public.update_action_status(uuid,text,date,text,uuid) to authenticated;
 
+-- ───────────────────────── Build 21: Manager role, "relevant to me" visibility, series visibility list ─────────────────────────
+-- Admins and Managers (of a project; a JPH Manager = every project) see everything of their project. Everyone else sees
+-- what is relevant to them: their own actions and the ones they created, every meeting of the series they are part of
+-- (owner, usual attendee, attendee, chair, or on the series' visibility list, directly or through a group), and the
+-- actions those series follow up. Roles still decide what each person may change.
+alter table public.project_members drop constraint if exists project_members_role_check;
+alter table public.project_members add constraint project_members_role_check check (role in ('manager','chair','planner','member'));
+alter table public.meeting_series add column if not exists viewer_ids uuid[] not null default '{}';
+alter table public.meeting_series add column if not exists viewer_group_ids int[] not null default '{}';
+alter table public.meeting_series add column if not exists created_by uuid default auth.uid() references public.profiles(id) on delete set null;
+
+create or replace function public.can_manage(p_project int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.project_role(p_project) in ('admin','manager','chair','planner'), false);
+$$;
+create or replace function public.can_create_meeting(p_project int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() or coalesce(public.project_role(p_project) in ('manager','chair'), false);
+$$;
+-- Sees everything of the project: administrators and the project's Managers.
+create or replace function public.can_see_all(p_project int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() or coalesce(public.project_role(p_project) = 'manager', false);
+$$;
+-- The series this person is part of.
+create or replace function public.my_series_ids() returns setof int
+language sql stable security definer set search_path = public as $$
+  select s.id from meeting_series s
+   where auth.uid() = any(s.owner_ids) or auth.uid() = any(s.default_attendees) or auth.uid() = any(s.viewer_ids)
+      or s.created_by = auth.uid()
+      or exists (select 1 from user_group_members g where g.user_id = auth.uid() and g.group_id = any(s.viewer_group_ids))
+  union
+  select m.series_id from meetings m
+   where m.series_id is not null and (auth.uid() = any(m.owner_ids) or m.chair_id = auth.uid() or m.created_by = auth.uid()
+      or exists (select 1 from attendance a where a.meeting_id = m.id and a.user_id = auth.uid()));
+$$;
+create or replace function public.can_see_meeting(p_meeting uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from meetings m where m.id = p_meeting and (public.can_see_all(m.project_id)
+    or m.series_id in (select public.my_series_ids()) or auth.uid() = any(m.owner_ids) or m.chair_id = auth.uid() or m.created_by = auth.uid()
+    or exists (select 1 from attendance a where a.meeting_id = m.id and a.user_id = auth.uid())));
+$$;
+-- An action: everything for Managers; otherwise own / created, its series, its meeting, or (no series) a series of mine
+-- that follows it up by project / bloc (JPH-level actions without a series are followed up by every series).
+create or replace function public.can_see_action(p_project int, p_owner uuid, p_created_by uuid, p_series int, p_blocs int[], p_meeting uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.can_see_all(p_project) or p_owner = auth.uid() or p_created_by = auth.uid()
+    or (p_series is not null and p_series in (select public.my_series_ids()))
+    or (p_meeting is not null and public.can_see_meeting(p_meeting))
+    or (p_series is null and exists (select 1 from meeting_series s join projects sp on sp.id = s.project_id
+          where s.id in (select public.my_series_ids())
+            and ((select is_global from projects where id = p_project)
+                 or (s.project_id = p_project and (cardinality(s.bloc_ids) = 0 or s.bloc_ids && p_blocs))
+                 or (sp.is_global and s.bloc_ids && p_blocs))));
+$$;
+grant execute on function public.can_see_all(int), public.my_series_ids(), public.can_see_meeting(uuid),
+  public.can_see_action(int, uuid, uuid, int, int[], uuid) to authenticated;
+
+drop policy if exists series_read on public.meeting_series;
+create policy series_read on public.meeting_series for select to authenticated using (project_id in (select public.my_project_ids()) and (
+  public.can_see_all(project_id) or created_by = auth.uid() or auth.uid() = any(owner_ids) or auth.uid() = any(default_attendees)
+  or auth.uid() = any(viewer_ids) or id in (select public.my_series_ids())));
+drop policy if exists meetings_read on public.meetings;
+create policy meetings_read on public.meetings for select to authenticated using (project_id in (select public.my_project_ids()) and (
+  public.can_see_all(project_id) or created_by = auth.uid() or chair_id = auth.uid() or auth.uid() = any(owner_ids)
+  or series_id in (select public.my_series_ids())
+  or exists (select 1 from public.attendance a where a.meeting_id = meetings.id and a.user_id = auth.uid())));
+drop policy if exists agenda_read on public.agenda_items;
+create policy agenda_read on public.agenda_items for select to authenticated using (public.can_see_meeting(meeting_id));
+drop policy if exists attendance_read on public.attendance;
+create policy attendance_read on public.attendance for select to authenticated using (public.can_see_meeting(meeting_id));
+drop policy if exists decisions_read on public.decisions;
+create policy decisions_read on public.decisions for select to authenticated using (public.can_see_meeting(meeting_id));
+drop policy if exists guests_read on public.meeting_guests;
+create policy guests_read on public.meeting_guests for select to authenticated using (public.can_see_meeting(meeting_id));
+drop policy if exists actions_read on public.actions;
+create policy actions_read on public.actions for select to authenticated using (project_id in (select public.my_project_ids())
+  and public.can_see_action(project_id, owner_id, created_by, series_id, bloc_ids, meeting_id));
+drop policy if exists updates_read on public.action_updates;
+create policy updates_read on public.action_updates for select to authenticated
+  using (exists (select 1 from public.actions a where a.id = action_id)); -- the action's own visibility applies
+drop policy if exists email_requests_read on public.email_requests;
+create policy email_requests_read on public.email_requests for select to authenticated
+  using (public.is_admin() or (meeting_id is not null and public.can_see_meeting(meeting_id)));
+
+-- "Import now" (SAP): Managers too.
+create or replace function public.request_sap_import() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare v_id bigint;
+begin
+  if not (public.is_admin() or exists (select 1 from project_members where user_id = auth.uid() and role in ('manager','chair','planner'))) then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  insert into email_requests (kind, created_by) values ('sap_import', auth.uid()) returning id into v_id;
+  return v_id;
+end $$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

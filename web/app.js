@@ -350,7 +350,7 @@ async function adminProjects(pane) {
     ${state.projects.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('code'))}</th><th>${esc(t('name'))}</th><th>${esc(t('blocs'))}</th><th>${esc(t('members'))}</th><th>${esc(t('active'))}</th><th><span class="sr">${esc(t('edit'))}</span></th></tr></thead><tbody>
       ${state.projects.filter((p) => !p.is_global && (p.active || showInactiveProjects)).map((p) => `<tr><td class="num"><strong>${esc(p.code)}</strong></td><td>${esc(p.name)}</td>
         <td class="small">${blocsOf(p.id, true).map((b) => `<span class="badge${b.active ? '' : ' off'}">${esc(b.name)}</span>`).join(' ')}</td>
-        <td class="small">${count(p.id)} <span class="muted">· ${esc(t('roleChair'))} ${count(p.id, 'chair')} · ${esc(t('rolePlanner'))} ${count(p.id, 'planner')}</span></td>
+        <td class="small">${count(p.id)} <span class="muted">· ${esc(t('roleManager'))} ${count(p.id, 'manager')} · ${esc(t('roleChair'))} ${count(p.id, 'chair')} · ${esc(t('rolePlanner'))} ${count(p.id, 'planner')}</span></td>
         <td>${p.active ? `<span class="badge">${icon('done')}${esc(t('active'))}</span>` : `<span class="badge off">${esc(t('inactive'))}</span>`}</td>
         <td style="text-align:end" class="nowrap"><button class="btn sm" data-kpis="${p.id}">${icon('chart')}${esc(t('kpis'))}</button> <button class="btn sm" data-sap="${p.id}">${icon('chart')}SAP</button> <button class="btn sm" data-edit="${p.id}">${esc(t('edit'))}</button></td></tr>`).join('')}
     </tbody></table></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noResults'))}</p></div>`}
@@ -436,7 +436,7 @@ async function adminUsers(pane) {
   state.people = Object.fromEntries((users || []).map((u) => [u.id, u]));
   const rolesOf = (uid) => (members || []).filter((m) => m.user_id === uid);
   const code = (pid) => state.projects.find((p) => p.id === pid)?.code || '?';
-  const roleName = { chair: t('roleChair'), planner: t('rolePlanner'), member: t('roleMember') };
+  const roleName = { manager: t('roleManager'), chair: t('roleChair'), planner: t('rolePlanner'), member: t('roleMember') };
   const gm = state.groupMembers;
   const groupBy = (() => { try { return localStorage.getItem('usersGroupBy') || (state.groups.length ? 'group' : 'project'); } catch { return 'project'; } })();
   const row = (u) => `<button class="user-row" type="button" data-user="${u.id}">
@@ -551,7 +551,7 @@ function groupsDialog(onDone) {
 
 function userDialog(u, roles, pane) {
   const roleOf = (pid) => roles.find((r) => r.project_id === pid)?.role || '';
-  const opts = (pid) => [['', t('notMember')], ['member', t('roleMember')], ['chair', t('roleChair')], ['planner', t('rolePlanner')]]
+  const opts = (pid) => [['', t('notMember')], ['member', t('roleMember')], ['planner', t('rolePlanner')], ['chair', t('roleChair')], ['manager', t('roleManager')]]
     .map(([v, l]) => `<option value="${v}" ${roleOf(pid) === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
   const self = u && u.id === state.profile.id;
   openDialog(`<form method="dialog" novalidate>${dialogHead(u ? (u.full_name || u.username) : t('newUser'))}

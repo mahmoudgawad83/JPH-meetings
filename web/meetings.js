@@ -4,7 +4,7 @@ import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, meetingProjects, canCreateMeeting, isMeetingOwner, canNoteMeeting, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
   fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
-  blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml, groupChips, bindGroupChips, refreshSeries,
+  blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml, groupChips, bindGroupChips, refreshSeries, pickerSearch, personChecks, bindPickers,
 } from './core.js';
 import { sapPanel } from './sap.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
@@ -203,8 +203,12 @@ async function seriesDialog(s) {
   let members = await projectMembers(pid);
   const tplText = (s?.agenda_template || []).map((i) => `${i.title}${i.duration_min ? ` | ${i.duration_min}` : ''}`).join('\n');
   const extText = (s?.external_recipients || []).map((r) => r.email).join(', ');
-  const attChecks = () => members.map((m) => `<label class="check small"><input type="checkbox" name="att" value="${m.id}" ${(s?.default_attendees || []).includes(m.id) ? 'checked' : ''}><span>${esc(m.full_name || m.username)}</span></label>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`;
-  const ownChecks = () => members.map((m) => `<label class="check small"><input type="checkbox" name="own" value="${m.id}" ${(s?.owner_ids || []).includes(m.id) ? 'checked' : ''}><span>${esc(m.full_name || m.username)}</span></label>`).join('') || `<p class="small muted">${esc(t('noMembers'))}</p>`;
+  const picked = (name, def) => (d0() ? [...d0().querySelectorAll(`[name=${name}]:checked`)].map((c) => c.value) : def);
+  let dlg = null; const d0 = () => dlg;
+  const attChecks = () => personChecks(members, 'att', picked('att', s?.default_attendees || []));
+  const ownChecks = () => personChecks(members, 'own', picked('own', s?.owner_ids || []));
+  // Visibility list: anyone (any project) and groups; they see this series and the actions it follows up.
+  const everyone = Object.values(state.people).filter((p) => p.active !== false);
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(s ? s.name : t('newSeries'))}
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" name="name" value="${esc(s?.name || '')}" placeholder="${esc(t('seriesNameHint'))}"></label>
@@ -218,8 +222,11 @@ async function seriesDialog(s) {
     </div>
     <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="default_location" value="${esc(s?.default_location || '')}" placeholder="${esc(t('locationHint'))}"></label>
     <label class="field"><span class="lbl">${esc(t('agendaTemplate'))}</span><textarea class="input" name="tpl" rows="5" placeholder="${esc(t('agendaTemplatePh'))}">${esc(tplText)}</textarea><span class="hint">${esc(t('agendaTemplateHint'))}</span></label>
-    <fieldset><legend>${esc(t('defaultAttendees'))}</legend>${groupChips('att')}<div class="check-grid" id="attBox">${attChecks()}</div></fieldset>
-    <fieldset><legend>${esc(t('usualOwners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${groupChips('own')}<div class="check-grid" id="ownBox">${ownChecks()}</div></fieldset>
+    <fieldset><legend>${esc(t('defaultAttendees'))}</legend>${pickerSearch('att')}${groupChips('att')}<div class="check-grid picker" id="attBox">${attChecks()}</div></fieldset>
+    <fieldset><legend>${esc(t('usualOwners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${pickerSearch('own')}${groupChips('own')}<div class="check-grid picker" id="ownBox">${ownChecks()}</div></fieldset>
+    <details class="vis-box" ${(s?.viewer_ids || []).length || (s?.viewer_group_ids || []).length ? 'open' : ''}><summary><b>${esc(t('seriesVisibility'))}</b> <span class="small muted">${esc(t('seriesVisibilityHint'))}</span></summary>
+      ${state.groups.length ? `<div class="chips" style="margin:8px 0">${state.groups.map((g) => `<label class="chip check-chip"><input type="checkbox" name="vgrp" value="${g.id}" ${(s?.viewer_group_ids || []).includes(g.id) ? 'checked' : ''}><span>${icon('users')}${esc(g.name)}</span></label>`).join('')}</div>` : ''}
+      ${pickerSearch('viewer')}<div class="check-grid picker">${personChecks(everyone, 'viewer', s?.viewer_ids || [])}</div></details>
     <label class="field"><span class="lbl">${esc(t('defaultObjective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px">${esc(s?.default_objective || '')}</textarea></label>
     <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
@@ -229,7 +236,7 @@ async function seriesDialog(s) {
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
     el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
-    bindGroupChips(d);
+    bindGroupChips(d); bindPickers(d); dlg = d;
     const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
     el.include_kpis.addEventListener('change', syncKpi);
     kpiPicker(d.querySelector('#kpiPick'), pid, s?.kpi_ids ?? null, s?.show_sap ?? true).then(syncKpi).catch(fail);
@@ -248,6 +255,7 @@ async function seriesDialog(s) {
           language: el.language.value, default_location: el.default_location.value.trim(), agenda_template: tpl,
           default_attendees: [...f.querySelectorAll('[name=att]:checked')].map((c) => c.value),
           owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value),
+          viewer_ids: [...f.querySelectorAll('[name=viewer]:checked')].map((c) => c.value), viewer_group_ids: [...f.querySelectorAll('[name=vgrp]:checked')].map((c) => Number(c.value)),
           external_recipients: emails().map((email) => ({ email })),
           default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked,
           bloc_ids: readBlocs(f), ...readKpiPick(d.querySelector('#kpiPick')),
@@ -517,13 +525,12 @@ function editMeetingDialog(m, members, onSaved) {
     </div>
     <div>${blocBox(m.project_id, meetingBlocs(m))}</div>
     <div id="kpiPickM"></div>
-    <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${groupChips('own')}<div class="check-grid">${[...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()]
-      .map((p) => `<label class="check small"><input type="checkbox" name="own" value="${p.id}" ${(m.owner_ids || []).includes(p.id) ? 'checked' : ''}><span>${esc(p.full_name || p.username)}</span></label>`).join('')}</div></fieldset>
+    <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${pickerSearch('own')}${groupChips('own')}<div class="check-grid picker">${personChecks([...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()], 'own', m.owner_ids || [])}</div></fieldset>
     <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
     <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    bindGroupChips(d);
+    bindGroupChips(d); bindPickers(d);
     q(sb.from('agenda_items').select('id').eq('meeting_id', m.id).eq('is_kpi', true)).then((r) => (r.length ? kpiPicker(d.querySelector('#kpiPickM'), m.project_id, m.kpi_ids ?? null, m.show_sap) : null)).catch(fail);
     f.onsubmit = (e) => {
       e.preventDefault();
