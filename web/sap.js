@@ -4,7 +4,7 @@ import { t, getLang, locale } from './i18n.js';
 import { kpiStatus, sapScore, sapName, sapFigures, sapFigStatus, SAP_GROUPS } from './mom.js';
 import {
   sb, state, icon, esc, today, addDays, toast, busy, q, openDialog, dialogHead, canManage, isAdmin, activeProjects, projectById,
-  loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName, errText,
+  loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName, errText, canDefineKpis,
 } from './core.js';
 import { chartLib, track, destroyCharts, SERIES, kpiBadge, countUp } from './kpis.js';
 import { parseSapSheet as parseFile, csvIntoWorkbook, sapRows } from './sap-parse.js';
@@ -230,7 +230,7 @@ export async function renderSapTab(body, { projectId, blocId, day, actions }) {
   const manage = canManage(projectId);
   actions.innerHTML = `${manage ? `<button class="btn primary" type="button" id="sapUp">${icon('download')}${esc(t('sapUpload'))}</button>` : ''}
     <button class="btn" type="button" id="sapTpl">${icon('file')}${esc(t('sapTemplate'))}</button>
-    ${manage ? `<button class="btn" type="button" id="sapSet">${icon('sliders')}${esc(t('sapSetup'))}</button>` : ''}
+    ${canDefineKpis(projectId) ? `<button class="btn" type="button" id="sapSet">${icon('sliders')}${esc(t('sapSetup'))}</button>` : ''}
     <button class="btn" type="button" id="sapXls">${icon('download')}Excel</button>`;
   const reload = () => { location.hash = `#/kpis?tab=sap&project=${projectId}&bloc=${blocId}&day=${day}&r=${Date.now()}`; };
   document.getElementById('sapUp')?.addEventListener('click', () => sapUploadDialog(reload, day));

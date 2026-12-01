@@ -5,7 +5,7 @@ import { kpiStatus } from './mom.js';
 import {
   sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead, live,
   canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName,
-  kpiProjectIds,
+  kpiProjectIds, canDefineKpis,
 } from './core.js';
 import { renderSapTab } from './sap.js';
 
@@ -135,7 +135,7 @@ export async function kpiGrids(box, opts) {
 export async function kpiGrid(box, opts) {
   const kpis = (await loadKpis(opts.projectId)).filter((k) => !opts.kpiIds || opts.kpiIds.includes(k.id)); // kpiIds: the meeting's choice
   if (!kpis.length) {
-    box.innerHTML = `<div class="card flat empty">${icon('chart')}<p>${esc(t('noKpis'))}</p>${canManage(opts.projectId) ? `<button class="btn" type="button" data-setup>${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}</div>`;
+    box.innerHTML = `<div class="card flat empty">${icon('chart')}<p>${esc(t('noKpis'))}</p>${canDefineKpis(opts.projectId) ? `<button class="btn" type="button" data-setup>${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}</div>`;
     box.querySelector('[data-setup]')?.addEventListener('click', () => kpiSetupDialog(opts.projectId, () => kpiGrid(box, opts)));
     return { kpis };
   }
@@ -259,7 +259,7 @@ export async function renderKpis(params) {
   const go = (o) => { history.replaceState(null, '', url(o)); renderKpis(new URLSearchParams(url(o).split('?')[1])); };
   render('kpis', `<div class="page-head"><div><h1>${esc(t('kpis'))}</h1><p class="muted">${esc(t(tab === 'sap' ? 'sapIntro' : 'kpisIntro'))}</p></div>
       <div class="row wrap" id="kpiActions">
-        ${tab === 'daily' && manage ? `<button class="btn" type="button" id="kpiSetup">${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}
+        ${tab === 'daily' && canDefineKpis(pid) ? `<button class="btn" type="button" id="kpiSetup">${icon('sliders')}${esc(t('kpiSetup'))}</button>` : ''}
         ${tab === 'daily' ? `<button class="btn" type="button" id="kpiExport">${icon('download')}Excel</button>` : ''}
       </div></div>
     ${projects.length ? `<nav class="tabs">${[['daily', 'chart', t('kpiTabDaily')], ['sap', 'layers', t('kpiTabSap')]].map(([k, ic, l]) => `<a href="${url({ tab: k })}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(l)}</a>`).join('')}</nav>

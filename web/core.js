@@ -159,6 +159,8 @@ export const myRole = (projectId) => (isAdmin() ? 'admin' : state.memberships.fi
   || state.memberships.find((m) => state.projects.find((p) => p.id === m.project_id)?.is_global)?.role || null);
 export const canManage = (projectId) => ['admin', 'manager', 'chair', 'planner'].includes(myRole(projectId));
 // Sees everything of the project (else only what is relevant: own actions, series they are part of).
+// Define KPIs, SAP KPIs and their targets.
+export const canDefineKpis = (projectId) => isAdmin() || myRole(projectId) === 'manager';
 export const canSeeAll = (projectId) => ['admin', 'manager'].includes(myRole(projectId));
 export const activeProjects = () => state.projects.filter((p) => p.active && !p.is_global);
 // The JPH-level "project": actions for all projects and blocs (numbered JPH-0001…).

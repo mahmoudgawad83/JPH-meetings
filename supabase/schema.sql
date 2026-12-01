@@ -1673,6 +1673,24 @@ do $$ begin
   end if;
 end $$;
 
+-- ───────────────────────── Build 23: only Admins and Managers define KPIs and targets ─────────────────────────
+-- Daily KPI values and the SAP file upload stay with Managers, Chairs, Planners (and meeting owners for daily values).
+create or replace function public.can_define_kpis(p_project int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() or coalesce(public.project_role(p_project) = 'manager', false);
+$$;
+grant execute on function public.can_define_kpis(int) to authenticated;
+drop policy if exists kpis_write on public.project_kpis;
+create policy kpis_write on public.project_kpis for all to authenticated using (public.can_define_kpis(project_id)) with check (public.can_define_kpis(project_id));
+drop policy if exists sap_kpis_write on public.sap_kpis;
+create policy sap_kpis_write on public.sap_kpis for all to authenticated using (public.can_define_kpis(project_id)) with check (public.can_define_kpis(project_id));
+create or replace function public.set_sap_targets(p_project int, p_perf numeric, p_qual numeric) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.can_define_kpis(p_project) then raise exception 'NOT_ALLOWED'; end if;
+  update projects set sap_target_perf = coalesce(p_perf, 90), sap_target_qual = coalesce(p_qual, 90) where id = p_project;
+end $$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

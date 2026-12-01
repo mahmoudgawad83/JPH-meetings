@@ -140,3 +140,5 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   meeting, or no series and followed up by one of my series by project / bloc). `meeting_series.viewer_ids` /
   `viewer_group_ids` = "Who else can see this series"; `created_by` on series. Pickers: `pickerSearch` / `personChecks` /
   `bindPickers` in core.js (search, ticked first, count).
+- Defining KPIs (Build 23): `can_define_kpis` (admin or Manager) for `project_kpis`, `sap_kpis`, `set_sap_targets`; daily values
+  (`kpi_values`: can_manage or meeting owner) and SAP uploads (`sap_values`: can_manage) unchanged. `canDefineKpis` in core.js.
