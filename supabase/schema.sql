@@ -1691,6 +1691,50 @@ begin
   update projects set sap_target_perf = coalesce(p_perf, 90), sap_target_qual = coalesce(p_qual, 90) where id = p_project;
 end $$;
 
+-- ───────────────────────── Build 24: send a reminder for an action ─────────────────────────
+-- From the action dialog: the project's Managers / Chairs / Planners (and admins), the owners of the meeting the
+-- action was raised in, and the usual owners of its series e-mail the action to its owner or anyone picked,
+-- with an optional message. The e-mail job sends it; a line is kept in the action's history.
+alter table public.email_requests add column if not exists action_id uuid references public.actions(id) on delete cascade;
+alter table public.email_requests add column if not exists message text;
+alter table public.email_requests add column if not exists to_users uuid[];
+alter table public.email_requests drop constraint if exists email_requests_kind_check;
+alter table public.email_requests add constraint email_requests_kind_check check (kind in ('minutes','welcome','temp_password','reset','sap_import','action_reminder'));
+
+create or replace function public.can_remind_action(p_action uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from actions a where a.id = p_action and (
+    public.can_manage(a.project_id)
+    or (a.meeting_id is not null and public.is_meeting_owner(a.meeting_id))
+    or exists (select 1 from meeting_series s where s.id = a.series_id and auth.uid() = any(s.owner_ids))));
+$$;
+grant execute on function public.can_remind_action(uuid) to authenticated;
+
+create or replace function public.send_action_reminder(p_action uuid, p_users uuid[], p_emails text[], p_message text)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_users uuid[]; v_emails text[]; v_id bigint; v_names text;
+begin
+  if not public.can_remind_action(p_action) then raise exception 'NOT_ALLOWED'; end if;
+  v_users := array(select distinct u from unnest(coalesce(p_users, '{}')) u join profiles p on p.id = u where p.active);
+  v_emails := array(select distinct lower(trim(e)) from unnest(coalesce(p_emails, '{}')) e
+                    where trim(e) ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' limit 10);
+  if coalesce(array_length(v_users, 1), 0) + coalesce(array_length(v_emails, 1), 0) = 0 then raise exception 'NO_RECIPIENT'; end if;
+  if (select count(*) from email_requests where kind = 'action_reminder' and action_id = p_action and created_at > now() - interval '1 day') >= 5 then
+    raise exception 'TOO_MANY_REMINDERS';
+  end if;
+  insert into email_requests (kind, created_by, action_id, message, to_users, recipients)
+  values ('action_reminder', auth.uid(), p_action, nullif(left(trim(coalesce(p_message, '')), 1000), ''), v_users, v_emails)
+  returning id into v_id;
+  select string_agg(x, ', ') into v_names from (
+    select coalesce(nullif(p.full_name, ''), p.username) x from profiles p where p.id = any(v_users)
+    union all select e from unnest(v_emails) e) n;
+  insert into action_updates (action_id, user_id, comment)
+  values (p_action, auth.uid(), 'Reminder: ' || v_names || coalesce(' — ' || nullif(left(trim(coalesce(p_message, '')), 300), ''), ''));
+  return v_id;
+end $$;
+revoke execute on function public.send_action_reminder(uuid, uuid[], text[], text) from public, anon;
+grant execute on function public.send_action_reminder(uuid, uuid[], text[], text) to authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

@@ -1,7 +1,7 @@
 // Action list (filters in the URL, export of exactly what is shown) and the action dialog.
 import { t } from './i18n.js';
 import {
-  sb, state, icon, esc, today, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
+  sb, state, icon, esc, today, pickerSearch, personChecks, bindPickers, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers,
   fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES, addDays, daysLate, errText,
   levelHtml, globalProject, isGlobal, blocsOf, blocChecks, readBlocs, blocName, seriesFor, seriesName, seriesLabel,
@@ -236,6 +236,7 @@ export async function actionDialog(opts = {}) {
   const ownersFor = async (pid) => (isGlobal(pid) ? Object.values(state.people).filter((p) => p.active !== false).map((p) => ({ ...p, id: p.id })).sort((x, y) => (x.full_name || '').localeCompare(y.full_name || '')) : projectMembers(pid));
   const members = [...await ownersFor(projectId)];
   const startBlocs = a ? a.bloc_ids || [] : (opts.blocIds?.length ? opts.blocIds.filter((id) => blocsOf(projectId).some((b) => b.id === id)) : []);
+  const canRemind = a && a.status !== 'done' && a.status !== 'cancelled' && (manage || (await sb.rpc('can_remind_action', { p_action: a.id })).data === true);
   const history = a ? await q(sb.from('action_updates_view').select('*').eq('action_id', a.id).order('created_at', { ascending: false })) : [];
 
   const ownerOpts = (pid, cur) => [['', t('unassigned')], ...members.map((m) => [m.id, m.full_name || m.username])]
@@ -275,7 +276,7 @@ export async function actionDialog(opts = {}) {
     <ol class="timeline">${history.map((h) => `<li><span class="small muted">${esc(fmtDateTime(h.created_at))} · ${esc(h.user_name || '—')}</span>
       <span>${h.new_status && h.new_status !== h.old_status ? `${esc(statusLabel(h.old_status))} → <strong>${esc(statusLabel(h.new_status))}</strong>` : ''}
       ${h.new_due !== h.old_due && (h.new_due || h.old_due) ? `${h.new_status !== h.old_status ? ' · ' : ''}${esc(t('due'))} ${esc(fmtDate(h.old_due))} → <strong>${esc(fmtDate(h.new_due))}</strong>` : ''}
-      ${!h.new_status && !h.comment ? esc(t('reviewedNoChange')) : ''}</span>${h.comment ? `<span class="comment">${icon('comment')}${esc(h.comment)}</span>` : ''}</li>`).join('') || `<li class="muted">—</li>`}</ol></details>` : '';
+      ${!h.new_status && !h.comment ? esc(t('reviewedNoChange')) : ''}</span>${h.comment ? `<span class="comment">${icon(h.comment.startsWith('Reminder: ') ? 'mail' : 'comment')}${esc(h.comment.startsWith('Reminder: ') ? t('remindHistory', { n: h.comment.slice(10) }) : h.comment)}</span>` : ''}</li>`).join('') || `<li class="muted">—</li>`}</ol></details>` : '';
 
   const title = a ? a.ref : t('newAction');
   const sub = a ? `${esc(projectById(a.project_id)?.code || '')}${a.meeting_title ? ` · ${esc(t('raisedIn'))} ${esc(a.meeting_title)} (${esc(fmtDate(a.meeting_date))})` : ''}` : '';
@@ -284,7 +285,8 @@ export async function actionDialog(opts = {}) {
     ${a ? `<div class="row wrap">${statusBadge(a)}</div>` : ''}
     ${details}${statusPart}${historyPart}
     <div class="dialog-foot">
-      ${a && isAdmin() ? `<button class="btn danger" type="button" data-act="delete" style="margin-inline-end:auto">${icon('trash')}${esc(t('delete'))}</button>` : ''}
+      ${a && isAdmin() ? `<button class="btn danger" type="button" data-act="delete" ${canRemind ? '' : 'style="margin-inline-end:auto"'}>${icon('trash')}${esc(t('delete'))}</button>` : ''}
+      ${canRemind ? `<button class="btn" type="button" data-act="remind" style="margin-inline-end:auto">${icon('mail')}${esc(t('sendReminder'))}</button>` : ''}
       <button class="btn" type="button" data-close>${esc(canSave ? t('cancel') : t('close'))}</button>
       ${canSave ? `<button class="btn primary" type="submit">${esc(a ? t('save') : t('createAction'))}</button>` : ''}
     </div></form>`, (d) => {
@@ -297,6 +299,7 @@ export async function actionDialog(opts = {}) {
       if (el.series_id) el.series_id.innerHTML = seriesOpts(projectId, seriesFor(projectId).some((x) => x.id === Number(el.series_id.value)) ? Number(el.series_id.value) : null);
       d.querySelector('#blocBox').innerHTML = isGlobal(projectId) ? `<p class="small muted">${levelHtml({ project_id: projectId })} ${esc(t('jphLevelHint'))}</p>` : blocChecks(projectId, opts.blocIds || []);
     };
+    d.querySelector('[data-act=remind]')?.addEventListener('click', () => reminderDialog(a, members, () => { d.close(); opts.onSaved?.(); }));
     d.querySelector('[data-act=delete]')?.addEventListener('click', async () => {
       if (!(await confirmDialog(t('confirmDeleteAction', { r: a.ref }), t('delete'), true))) return;
       const { error } = await sb.from('actions').delete().eq('id', a.id);
@@ -333,6 +336,37 @@ export async function actionDialog(opts = {}) {
           }
         }
         d.close(); toast(a ? t('saved') : t('actionCreated', { r: saved.ref })); opts.onSaved?.(saved);
+      });
+    };
+  }, 'wide');
+}
+
+// "Send a reminder": e-mail the action to its owner and / or anyone picked (people with an account, or plain
+// addresses for owners written as text), with an optional message. Sent by the e-mail job; noted in the history.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function reminderDialog(a, members, onSent) {
+  // Anyone with an account (project members and everyone else, e.g. a contractor's coordinator).
+  const everyone = [...new Map([...members, ...Object.values(state.people)].map((p) => [p.id, { ...state.people[p.id], ...p }])).values()];
+  const list = everyone.filter((p) => p.active !== false).map((p) => ({ ...p, full_name: `${p.full_name || p.username}${p.email ? '' : ` (${t('remindNoEmail')})`}` }));
+  const pre = a.owner_id ? [a.owner_id] : [];
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('remindTitle', { r: a.ref }), esc(a.description))}
+    <fieldset><legend>${esc(t('remindTo'))}</legend>${pickerSearch('rto')}<div class="check-grid picker">${personChecks(list, 'rto', pre)}</div></fieldset>
+    <label class="field"><span class="lbl">${esc(t('remindExtra'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="extra" placeholder="${esc(t('remindExtraPh'))}"><span class="hint">${esc(t('remindExtraHint'))}${a.owner_text ? ` ${esc(t('owner'))}: ${esc(a.owner_text)}` : ''}</span></label>
+    <label class="field"><span class="lbl">${esc(t('remindMsg'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="msg" rows="3" maxlength="1000" placeholder="${esc(t('remindMsgPh'))}"></textarea></label>
+    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${icon('mail')}${esc(t('remindSend'))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form');
+    bindPickers(d);
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const users = [...f.querySelectorAll('[name=rto]:checked')].map((c) => c.value);
+      const emails = f.elements.extra.value.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+      const bad = emails.find((x) => !EMAIL_RE.test(x));
+      if (bad) { toast(t('remindBadEmail', { e: bad }), true); f.elements.extra.focus(); return; }
+      if (!users.length && !emails.length) return toast(t('NO_RECIPIENT'), true);
+      busy(f.querySelector('[type=submit]'), async () => {
+        const { error } = await sb.rpc('send_action_reminder', { p_action: a.id, p_users: users, p_emails: emails, p_message: f.elements.msg.value.trim() });
+        if (error) return toast(errText(error), true);
+        d.close(); toast(t('remindSent', { n: users.length + emails.length })); onSent?.();
       });
     };
   }, 'wide');

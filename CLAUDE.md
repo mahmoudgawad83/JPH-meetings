@@ -151,3 +151,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Add to calendar: `web/ics.js` (.ics, folded lines, escaped text). Meeting page "Add to calendar" (UTC times, length = planned
   agenda minutes or 60), Calendar tab "My meetings (.ics)" (my non-closed meetings of the next 60 days), Series list button
   (recurring floating-time entry: daily = Mon–Fri, weekly = same weekday; ad hoc series have none).
+- Action reminders (Build 24): "Send a reminder" in the action dialog (`reminderDialog` in actions.js) for `can_remind_action`
+  (can_manage the project, owner of the action's meeting, or usual owner of its series); open actions only. RPC
+  `send_action_reminder(action, users[], emails[], message)` → `email_requests` kind `action_reminder` (`action_id`, `to_users`,
+  `recipients` = extra addresses, `message`), max 5 per action per day (`TOO_MANY_REMINDERS`), history line "Reminder: …"
+  (shown translated). Sent by `processActionReminders` in jobs/run.mjs (one mail per person in their language, reply-to = sender).

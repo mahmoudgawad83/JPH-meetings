@@ -189,6 +189,61 @@ async function processAccounts() {
   }
 }
 
+// ───────── 1b-2. Action reminders sent from the action dialog ─────────
+// One e-mail per person with an account (in their language) and one per extra address (in the sender's language).
+async function actionReminder(req) {
+  const done = async (status, error = null, to = []) => {
+    if (DRY) return;
+    await sb.from('email_requests').update({ status, error, recipients: to, sent_at: status === 'sent' ? new Date().toISOString() : null }).eq('id', req.id);
+  };
+  const a = (await sb.from('actions_view').select('*').eq('id', req.action_id).maybeSingle()).data;
+  if (!a) return done('skipped', 'Action not found');
+  const from = people[req.created_by];
+  const sender = from ? (from.full_name || from.username) : SENDER;
+  const targets = [
+    ...(req.to_users || []).map((id) => people[id]).filter((u) => u && u.active && EMAIL_RE.test(u.email || '')).map((u) => ({ email: u.email, name: u.full_name || u.username, lang: u.language || 'fr' })),
+    ...(req.recipients || []).map((e) => ({ email: e, name: '', lang: from?.language || 'fr' })),
+  ];
+  const sentTo = [];
+  for (const r of targets) {
+    const tl = (k, v = {}) => t(k, v, r.lang);
+    const rows = [
+      [`<b>${esc(tl('ref'))}</b>`, `<b>${esc(a.ref)}</b>`],
+      [`<b>${esc(tl('description'))}</b>`, esc(a.description) + (a.equipment ? `<br><span style="color:#475569;font-size:12px">${esc(a.equipment)}</span>` : '')],
+      [`<b>${esc(tl('owner'))}</b>`, esc([a.owner_name, a.owner_text].filter(Boolean).join(' · ') || '—')],
+      [`<b>${esc(tl('due'))}</b>`, a.due_date ? esc(dmy(a.due_date, TZ)) : 'TBD'],
+      [`<b>${esc(tl('status'))}</b>`, statusBadge({ ...a, days_late: a.due_date ? daysLate(a.due_date) : 0 }, r.lang)],
+      ...(a.series_name ? [[`<b>${esc(tl('seriesOne'))}</b>`, esc(a.series_name)]] : []),
+      ...(a.meeting_title ? [[`<b>${esc(tl('raisedIn'))}</b>`, `${esc(a.meeting_title)}${a.meeting_date ? ` (${esc(dmy(a.meeting_date, TZ))})` : ''}`]] : []),
+    ];
+    const body = [
+      r.name ? p(esc(tl('mailHello', { n: r.name.split(' ')[0] }))) : '',
+      p(esc(tl('mailActRemIntro', { s: sender }))),
+      req.message ? `<div style="margin:0 0 14px;padding:10px 14px;border-left:3px solid #257de0;background:#F5F7FB;font-family:Inter,'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.5;color:#0f172a"><div style="font-size:12px;color:#475569;margin-bottom:4px">${esc(tl('mailActRemMsg', { s: sender }))}</div>${esc(req.message).replace(/\n/g, '<br>')}</div>` : '',
+      table([], rows, ['30%']),
+      button(`${APP}#/actions?q=${encodeURIComponent(a.ref)}`, tl('mailOpenAction')),
+      from && EMAIL_RE.test(from.email || '') ? p(esc(tl('mailActRemReply', { s: sender })), true) : '',
+    ].join('');
+    const subject = tl('mailActRemSubject', { r: a.ref, d: a.description.length > 70 ? `${a.description.slice(0, 67)}…` : a.description });
+    const html = wrap({ title: tl('mailActRemTitle'), preheader: subject, body, lang: r.lang, appName: tl('appName'), footerNote: tl('mailFooterAuto') });
+    const res = await deliver({ kind: 'action_reminder', related: `action_reminder:${req.id}`, to: [{ email: r.email, name: r.name }], subject, html,
+      replyTo: from && EMAIL_RE.test(from.email || '') ? from.email : undefined });
+    sentTo.push(...res.to);
+  }
+  if (sentTo.length) await done('sent', null, sentTo);
+  else if (emailEnabled || DRY) await done('skipped', 'No recipient with an e-mail address');
+}
+async function processActionReminders() {
+  const qy = sb.from('email_requests').select('*').eq('kind', 'action_reminder').eq('status', 'queued').order('created_at').limit(100);
+  for (const req of must(await qy)) {
+    try { await actionReminder(req); }
+    catch (e) {
+      log(`action reminder ${req.id} failed: ${e.message}`);
+      if (!DRY) await sb.from('email_requests').update({ status: 'error', error: String(e.message).slice(0, 500) }).eq('id', req.id);
+    }
+  }
+}
+
 // ───────── 1c. SAP KPI file from Google Drive (daily, plus "Import now") ─────────
 // At settings.sap_import_time, read the shared file and save its figures for yesterday (or today, per settings).
 // Retried every hour until a new version of the file is found; administrators are told once if it has not arrived
@@ -346,6 +401,7 @@ async function weekly() {
 
 await processMinutes();
 await processAccounts();
+await processActionReminders();
 await sapImport().catch((e) => log(`SAP import failed: ${e.message}`));
 if (!REQUEST) { await reminders(); await weekly(); }
 log('done');
