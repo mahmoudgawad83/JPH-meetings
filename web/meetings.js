@@ -11,6 +11,7 @@ import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
 import { kpiGrids, loadKpis, expandKpisForBlocs } from './kpis.js';
 import { live } from './core.js';
+import { meetingIcs, meetingsIcs, seriesIcs } from './ics.js';
 
 const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
 const mtgBadge = (m) => `<span class="badge mtg-${m.status}">${icon(MTG_ICON[m.status])}${esc(t(`mtg_${m.status}`))}</span>`;
@@ -118,7 +119,8 @@ async function renderCalendar(params, pf) {
       <a class="btn icon-btn" href="${href({ month: shift(-1), day: '' })}" aria-label="${esc(t('previous'))}">${icon('back')}</a>
       <h2 class="cal-title">${esc(monthName.charAt(0).toUpperCase() + monthName.slice(1))}</h2>
       <a class="btn icon-btn cal-next" href="${href({ month: shift(1), day: '' })}" aria-label="${esc(t('next'))}">${icon('back')}</a></div>
-      <a class="btn" href="${href({ month: todayIso.slice(0, 7), day: todayIso })}">${esc(t('today'))}</a></div>
+      <div class="row" style="gap:var(--s2)"><button class="btn" type="button" id="calIcs" title="${esc(t('exportMyMeetingsHint'))}">${icon('download')}${esc(t('exportMyMeetings'))}</button>
+      <a class="btn" href="${href({ month: todayIso.slice(0, 7), day: todayIso })}">${esc(t('today'))}</a></div></div>
     <div class="cal" role="grid" aria-label="${esc(monthName)}">
       ${wd.map((w) => `<div class="cal-wd" role="columnheader">${esc(w)}</div>`).join('')}
       ${days.map((d) => { const k = isoDate(d), list = byDay.get(k) || [];
@@ -129,6 +131,17 @@ async function renderCalendar(params, pf) {
     </div>
     <div class="cal-legend small muted"><span><i class="st-planned"></i>${esc(t('mtg_planned'))}</span><span><i class="st-in_progress"></i>${esc(t('mtg_in_progress'))}</span><span><i class="st-closed"></i>${esc(t('mtg_closed'))}</span></div>
     <div id="calDay" class="stack-sm" style="margin-top:var(--s4)">${dayList()}</div>`;
+  // My upcoming meetings (next 60 days) in one .ics file, each as long as its planned agenda.
+  box.querySelector('#calIcs').onclick = (e) => busy(e.currentTarget, async () => {
+    const from = new Date(); from.setHours(0, 0, 0, 0); const to = new Date(from); to.setDate(to.getDate() + 60);
+    let mq = sb.from('meetings').select('*').neq('status', 'closed').gte('starts_at', from.toISOString()).lt('starts_at', to.toISOString()).order('starts_at');
+    if (pf) mq = mq.eq('project_id', pf);
+    const list = await q(mq);
+    if (!list.length) return toast(t('noUpcoming'), true);
+    const items = await q(sb.from('agenda_items').select('meeting_id, duration_min').in('meeting_id', list.map((m) => m.id)));
+    meetingsIcs(list, t('myMeetingsFile'), (m) => items.filter((i) => i.meeting_id === m.id).reduce((n, i) => n + (i.duration_min || 0), 0) || 60);
+    toast(t('icsDone', { n: list.length }));
+  }, t('preparing'));
   box.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => {
     sel = b.dataset.pick;
     box.querySelectorAll('.cal-day.sel').forEach((c) => c.classList.remove('sel'));
@@ -246,9 +259,10 @@ export async function renderSeries() {
       ${rows.map((s) => `<tr><td><strong>${esc(s.name)}</strong>${s.active ? '' : ` <span class="badge off">${esc(t('inactive'))}</span>`}<div class="small muted">${esc(s.default_location || '')}</div></td>
         <td>${isGlobal(s.project_id) ? levelHtml({ project_id: s.project_id }) : esc(projectById(s.project_id)?.code || '')}${s.bloc_ids?.length && (isGlobal(s.project_id) || blocsOf(s.project_id, true).length > 1) ? `<div class="small muted">${esc(blocNames(s.bloc_ids))}</div>` : ''}</td><td class="nowrap">${esc(t(`rec_${s.recurrence}`))} · <span class="num">${esc(s.default_time)}</span></td>
         <td class="small">${(s.agenda_template || []).length}</td><td class="small">${(s.default_attendees || []).length}</td>
-        <td style="text-align:end">${canCreateMeeting(s.project_id) ? `<button class="btn sm" type="button" data-edit="${s.id}">${esc(t('edit'))}</button>` : ''}</td></tr>`).join('')}
+        <td style="text-align:end" class="nowrap">${s.active && s.recurrence !== 'adhoc' ? `<button class="btn sm" type="button" data-ics="${s.id}" title="${esc(t('addSeriesToCalendarHint'))}">${icon('calendar')}${esc(t('addToCalendar'))}</button> ` : ''}${canCreateMeeting(s.project_id) ? `<button class="btn sm" type="button" data-edit="${s.id}">${esc(t('edit'))}</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : `<div class="card empty">${icon('series')}<p>${esc(t('noSeriesYet'))}</p></div>`}`);
   document.getElementById('newSeries')?.addEventListener('click', () => seriesDialog(null));
+  $app.querySelectorAll('[data-ics]').forEach((b) => (b.onclick = () => seriesIcs(rows.find((s) => s.id === Number(b.dataset.ics)))));
   $app.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => seriesDialog(rows.find((s) => s.id === Number(b.dataset.edit)))));
 }
 
@@ -399,6 +413,7 @@ export async function renderMeeting(id) {
       <div class="row wrap">
         ${manage && m.status !== 'closed' ? `<a class="btn primary" href="#/run/${m.id}">${icon(m.status === 'in_progress' ? 'screen' : 'play')}${esc(t(m.status === 'in_progress' ? 'resumeMeeting' : 'startMeeting'))}</a>` : ''}
         ${!manage && m.status === 'in_progress' ? `<a class="btn primary" href="#/run/${m.id}">${icon('screen')}${esc(t('followMeeting'))}</a>` : ''}
+        ${m.status !== 'closed' ? `<button class="btn" type="button" id="addCal" title="${esc(t('addToCalendarHint'))}">${icon('calendar')}${esc(t('addToCalendar'))}</button>` : ''}
         <div style="position:relative"><button class="btn" type="button" id="minBtn" aria-haspopup="true" aria-expanded="false">${icon('download')}${esc(t('minutes'))}</button>
           <div class="menu" id="minMenu" hidden><button class="btn ghost" type="button" data-fmt="pdf">${icon('file')}PDF</button><button class="btn ghost" type="button" data-fmt="docx">${icon('file')}Word (.docx)</button></div></div>
         ${editable ? `<button class="btn" type="button" id="editM">${icon('edit')}${esc(t('edit'))}</button>` : ''}
@@ -466,6 +481,7 @@ export async function renderMeeting(id) {
   const reload = () => renderMeeting(id);
   live(['meetings', 'agenda_items', 'attendance', 'decisions', 'actions', 'action_updates', 'meeting_guests', 'email_requests', 'kpi_values', 'sap_values'], reload);
   bindActionCards($app, reload);
+  document.getElementById('addCal')?.addEventListener('click', () => meetingIcs(m, agenda));
   document.getElementById('addAct')?.addEventListener('click', () => actionDialog({ projectId: m.project_id, meetingId: m.id, seriesId: m.series_id, blocIds: meetingBlocs(m), onSaved: reload }));
   const mb = document.getElementById('minBtn'), mm = document.getElementById('minMenu');
   mb.onclick = (e) => { e.stopPropagation(); mm.hidden = !mm.hidden; mb.setAttribute('aria-expanded', String(!mm.hidden)); if (!mm.hidden) document.addEventListener('click', () => { mm.hidden = true; }, { once: true }); };

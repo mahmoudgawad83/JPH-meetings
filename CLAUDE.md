@@ -148,3 +148,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Meetings calendar: Meetings › Calendar tab (`renderCalendar` in meetings.js, `?tab=calendar&month=YYYY-MM&day=YYYY-MM-DD`):
   Monday-first month grid, chips by status (planned / in progress / closed), +n more, the chosen day's list below; on phones
   the chips become dots. Uses the normal meetings query, so it shows only what the person may see.
+- Add to calendar: `web/ics.js` (.ics, folded lines, escaped text). Meeting page "Add to calendar" (UTC times, length = planned
+  agenda minutes or 60), Calendar tab "My meetings (.ics)" (my non-closed meetings of the next 60 days), Series list button
+  (recurring floating-time entry: daily = Mon–Fri, weekly = same weekday; ad hoc series have none).
