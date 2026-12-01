@@ -1,7 +1,7 @@
 {
-  "name": "JPH Meetings",
+  "name": "JESA AM BU Meetings",
   "short_name": "Meetings",
-  "description": "Maintenance meetings: agenda, actions and follow-up.",
+  "description": "JESA AM BU maintenance meetings: agenda, actions and follow-up.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

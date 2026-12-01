@@ -1,4 +1,4 @@
-// JPH Meetings — router, login, dashboard, my account and admin.
+// JESA AM BU Meetings — router, login, dashboard, my account and admin.
 import { t, getLang, setLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   configured, sb, $app, state, setRouter, icon, esc, initials, isoDate, today, addDays, EMAIL_RE,

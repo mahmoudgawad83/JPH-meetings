@@ -1,4 +1,4 @@
-# JPH Meetings — Project Brief
+# JESA AM BU Meetings (formerly JPH Meetings) — Project Brief
 
 ## Goal
 Meeting management for the JPH maintenance team: plan meetings with an agenda, run them on a
@@ -142,3 +142,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `bindPickers` in core.js (search, ticked first, count).
 - Defining KPIs (Build 23): `can_define_kpis` (admin or Manager) for `project_kpis`, `sap_kpis`, `set_sap_targets`; daily values
   (`kpi_values`: can_manage or meeting owner) and SAP uploads (`sap_values`: can_manage) unchanged. `canDefineKpis` in core.js.
+- App name (2026-12): "JESA AM BU Meetings" in both languages (`appName` and `mail*` texts in i18n.js, index.html, manifest,
+  e-mail sender fallback). JPH = the site: `siteBadge()` in core.js shows the JPH (global project code) badge after the
+  name for admins and anyone with a membership. "JPH level" labels keep their meaning (all JPH projects).

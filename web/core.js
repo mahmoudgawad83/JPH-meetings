@@ -346,7 +346,13 @@ function userMenu(id) {
     <button class="btn ghost" type="button" data-act="logout">${icon('logout')}${esc(t('signOut'))}</button>
   </div>`;
 }
-const brand = (cls = '') => `<a class="brand ${cls}" href="#/"><img class="brand-mini" src="icons/icon.svg" alt="" width="36" height="36"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span></a>`;
+const brand = (cls = '') => `<a class="brand ${cls}" href="#/"><img class="brand-mini" src="icons/icon.svg" alt="" width="36" height="36"><img class="brand-logo" src="brand/jesa-logo.png" alt="JESA" width="379" height="88"><span class="brand-sep" aria-hidden="true"></span><span class="brand-name">${esc(t('appName'))}</span>${siteBadge()}</a>`;
+// Site badge next to the app name for people working in JPH (every project is a JPH project today).
+function siteBadge() {
+  const G = globalProject();
+  if (!G || !state.profile || !(isAdmin() || state.memberships.length)) return '';
+  return `<span class="site-badge" title="${esc(t('siteBadgeHint'))}">${esc(G.code)}</span>`;
+}
 export function shell(active, content) {
   const items = navItems();
   const p = state.profile;

@@ -46,7 +46,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const settings = must(await sb.from('settings').select('*').eq('id', 1).single());
 const TZ = settings.timezone || 'Africa/Casablanca';
 const APP = (process.env.APP_URL || settings.app_url || '').replace(/\/?$/, '/');
-const SENDER = settings.sender_name || 'JPH Meetings';
+const SENDER = settings.sender_name || 'JESA AM BU Meetings';
 const people = Object.fromEntries(must(await sb.from('profiles').select('*')).map((x) => [x.id, x]));
 const now = new Date();
 const loc = zonedParts(now, TZ);
