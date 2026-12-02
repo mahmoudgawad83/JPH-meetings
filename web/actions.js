@@ -239,8 +239,13 @@ export async function actionDialog(opts = {}) {
   const canRemind = a && a.status !== 'done' && a.status !== 'cancelled' && (manage || (await sb.rpc('can_remind_action', { p_action: a.id })).data === true);
   const history = a ? await q(sb.from('action_updates_view').select('*').eq('action_id', a.id).order('created_at', { ascending: false })) : [];
 
+  // Guests of the meeting (no login) can own an action too: their name goes in owner_text.
+  const meetingId = opts.meetingId || a?.meeting_id || null;
+  const guests = meetingId ? await meetingGuests(meetingId) : [];
+  const curGuest = !a?.owner_id && a?.owner_text ? guests.find((g) => guestLabel(g) === a.owner_text) : null;
   const ownerOpts = (pid, cur) => [['', t('unassigned')], ...members.map((m) => [m.id, m.full_name || m.username])]
-    .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')
+    + (guests.length ? `<optgroup label="${esc(t('meetingGuests'))}">${guests.map((g) => `<option value="guest:${g.id}" ${cur === `guest:${g.id}` ? 'selected' : ''}>${esc(guestLabel(g))}</option>`).join('')}</optgroup>` : '');
   const opt = (list, cur, lbl) => list.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(lbl(v))}</option>`).join('');
   const pre = opts.prefill || {}; // e.g. a follow-on action from a reviewed one
   const seriesOpts = (pid, cur) => [['', t('noSeriesAction')], ...seriesFor(pid).map((x) => [x.id, isGlobal(x.project_id) && !isGlobal(pid) ? seriesLabel(x) : x.name]),
@@ -253,11 +258,11 @@ export async function actionDialog(opts = {}) {
     <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id">${seriesOpts(projectId, a ? a.series_id : opts.seriesId)}</select><span class="hint">${esc(t('actionSeriesHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('description'))}</span><textarea class="input" name="description" rows="3">${esc(a?.description || pre.description || '')}</textarea></label>
     <div class="form-grid three">
-      <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id || pre.owner_id)}</select></label>
+      <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id || (curGuest ? `guest:${curGuest.id}` : '') || pre.owner_id)}</select></label>
       <label class="field"><span class="lbl">${esc(t('due'))}</span><input class="input" type="date" name="due_date" value="${esc(a?.due_date || '')}"></label>
       <label class="field"><span class="lbl">${esc(t('priority'))}</span><select class="input" name="priority">${opt(PRIORITIES, a?.priority || pre.priority || 'medium', prioLabel)}</select></label>
     </div>
-    <label class="field"><span class="lbl">${esc(t('ownerText'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="owner_text" value="${esc(a?.owner_text || pre.owner_text || '')}" placeholder="${esc(t('ownerTextPh'))}"><span class="hint">${esc(t('ownerTextHint'))}</span></label>
+    <label class="field"><span class="lbl">${esc(t('ownerText'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="owner_text" value="${esc(curGuest ? '' : a?.owner_text || pre.owner_text || '')}" placeholder="${esc(t('ownerTextPh'))}"><span class="hint">${esc(t('ownerTextHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>` : `
     <div class="readonly stack-sm">
       <p class="desc-lg">${esc(a.description)}</p>
@@ -317,7 +322,8 @@ export async function actionDialog(opts = {}) {
         let saved = a;
         if (editable) {
           const row = {
-            description: el.description.value.trim(), owner_id: el.owner_id.value || null, owner_text: el.owner_text.value.trim(), priority: el.priority.value,
+            description: el.description.value.trim(), owner_id: el.owner_id.value.startsWith('guest:') ? null : el.owner_id.value || null,
+            owner_text: el.owner_id.value.startsWith('guest:') ? guestLabel(guests.find((g) => `guest:${g.id}` === el.owner_id.value)) : el.owner_text.value.trim(), priority: el.priority.value,
             equipment: el.equipment.value.trim(), bloc_ids: isGlobal(projectId) ? [] : blocIds, series_id: el.series_id.value ? Number(el.series_id.value) : null,
           };
           if (!a) {
@@ -341,17 +347,22 @@ export async function actionDialog(opts = {}) {
   }, 'wide');
 }
 
+// Guests of a meeting (people without a login), and the owner text written for one.
+const meetingGuests = async (meetingId) => (await sb.from('meeting_guests').select('id, name, company, email').eq('meeting_id', meetingId).order('created_at')).data || [];
+const guestLabel = (g) => (g ? `${g.name}${g.company ? ` (${g.company})` : ''}` : '');
+
 // "Send a reminder": e-mail the action to its owner and / or anyone picked (people with an account, or plain
 // addresses for owners written as text), with an optional message. Sent by the e-mail job; noted in the history.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 async function reminderDialog(a, members, onSent) {
+  const guestMail = !a.owner_id && a.owner_text && a.meeting_id ? (await meetingGuests(a.meeting_id)).find((g) => guestLabel(g) === a.owner_text)?.email || '' : '';
   // Anyone with an account (project members and everyone else, e.g. a contractor's coordinator).
   const everyone = [...new Map([...members, ...Object.values(state.people)].map((p) => [p.id, { ...state.people[p.id], ...p }])).values()];
   const list = everyone.filter((p) => p.active !== false).map((p) => ({ ...p, full_name: `${p.full_name || p.username}${p.email ? '' : ` (${t('remindNoEmail')})`}` }));
   const pre = a.owner_id ? [a.owner_id] : [];
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('remindTitle', { r: a.ref }), esc(a.description))}
     <fieldset><legend>${esc(t('remindTo'))}</legend>${pickerSearch('rto')}<div class="check-grid picker">${personChecks(list, 'rto', pre)}</div></fieldset>
-    <label class="field"><span class="lbl">${esc(t('remindExtra'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="extra" placeholder="${esc(t('remindExtraPh'))}"><span class="hint">${esc(t('remindExtraHint'))}${a.owner_text ? ` ${esc(t('owner'))}: ${esc(a.owner_text)}` : ''}</span></label>
+    <label class="field"><span class="lbl">${esc(t('remindExtra'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="extra" value="${esc(guestMail)}" placeholder="${esc(t('remindExtraPh'))}"><span class="hint">${esc(t('remindExtraHint'))}${a.owner_text ? ` ${esc(t('owner'))}: ${esc(a.owner_text)}` : ''}</span></label>
     <label class="field"><span class="lbl">${esc(t('remindMsg'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="msg" rows="3" maxlength="1000" placeholder="${esc(t('remindMsgPh'))}"></textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${icon('mail')}${esc(t('remindSend'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');

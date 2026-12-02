@@ -159,3 +159,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Attendance list = invitees only (`invitees(attendance)` in meetings.js: the attendance rows created from the series' usual
   attendees + people added with "Add / remove people" (`inviteDialog`, project members / everyone for JPH level; new = present,
   unticked = row deleted)). Same list in the meeting-mode attendance dialog.
+- Guests as action owners: in the action dialog the Owner list adds the meeting's guests (`meetingGuests`, value `guest:<id>`);
+  saving sets `owner_id` null and `owner_text` = `guestLabel` ("Name (Company)"), so minutes / exports show it. Reopening selects
+  the guest again; "Send a reminder" pre-fills the guest's e-mail. No schema change.
