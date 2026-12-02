@@ -167,3 +167,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   e-mails on + review on + no minutes request yet: amber "Minutes to review" card (Preview PDF, "Approve & send" inserts the
   `email_requests` minutes row); while reviewing, owners can still edit agenda notes, attendance, guests, decisions (edit /
   delete) and raise actions. Others see "being reviewed".
+- Finish without sending (Build 26): review card button "Finish without sending" inserts a minutes `email_requests` row with
+  status `skipped`, error `NOT_SENT_BY_CHOICE` (insert policy allows only that or `queued`); meeting locks, page says so and keeps
+  "Send minutes". `processMinutes` only ever handles `queued` requests (also when started for a request id).

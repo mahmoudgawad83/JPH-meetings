@@ -1749,6 +1749,14 @@ begin
   return new;
 end $$;
 
+-- ───────────────────────── Build 26: finish the minutes review without sending ─────────────────────────
+-- "Finish without sending" records a minutes request marked skipped (nothing is e-mailed; they can still be sent later).
+drop policy if exists email_requests_insert on public.email_requests;
+create policy email_requests_insert on public.email_requests for insert to authenticated
+  with check (kind = 'minutes' and meeting_id is not null
+    and (status = 'queued' or (status = 'skipped' and error = 'NOT_SENT_BY_CHOICE'))
+    and (public.can_manage(public.meeting_project(meeting_id)) or public.is_meeting_owner(meeting_id)));
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

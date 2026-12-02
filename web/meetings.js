@@ -423,7 +423,7 @@ export async function renderMeeting(id) {
     if (!mailReq) return state.settings?.email_minutes === false ? t('minutesOffNote') : t('minutesNotSent');
     if (mailReq.status === 'sent') return t('minutesSentTo', { d: fmtDateTime(mailReq.sent_at), n: mailReq.recipients.length });
     if (mailReq.status === 'error') return t('minutesError', { e: mailReq.error || '?' });
-    if (mailReq.status === 'skipped') return t('minutesSkipped');
+    if (mailReq.status === 'skipped') return mailReq.error === 'NOT_SENT_BY_CHOICE' ? t('minutesNotSentChoice', { d: fmtDateTime(mailReq.created_at) }) : t('minutesSkipped');
     return t('minutesQueued');
   };
   const attOf = (uid) => attendance.find((a) => a.user_id === uid)?.status || '';
@@ -448,9 +448,9 @@ export async function renderMeeting(id) {
         ${manage && (m.status === 'planned' || isAdmin()) ? `<button class="btn ghost icon-btn" type="button" id="delM" aria-label="${esc(t('delete'))}" title="${esc(t('delete'))}">${icon('trash')}</button>` : ''}
       </div></div>
     ${reviewing ? `<section class="card mail-card mail-review">${icon('mail')}<div class="grow"><strong>${esc(t('minutesToReview'))}</strong><p class="small">${esc(manage ? t('minutesReviewHint') : t('minutesReviewWait'))}</p></div>
-      ${manage ? `<button class="btn" type="button" id="prevMin">${icon('file')}${esc(t('previewPdf'))}</button><button class="btn primary" type="button" id="approveMin">${icon('mail')}${esc(t('approveSend'))}</button>` : ''}</section>`
+      ${manage ? `<button class="btn" type="button" id="prevMin">${icon('file')}${esc(t('previewPdf'))}</button><button class="btn" type="button" id="finishMin">${icon('check')}${esc(t('finishNoSend'))}</button><button class="btn primary" type="button" id="approveMin">${icon('mail')}${esc(t('approveSend'))}</button>` : ''}</section>`
     : m.status === 'closed' ? `<section class="card mail-card mail-${mailReq?.status || 'none'}">${icon('mail')}<div class="grow"><strong>${esc(t('minutesEmail'))}</strong><p class="small">${esc(mailState())}</p></div>
-      ${manage ? `<button class="btn" type="button" id="sendMin">${icon('mail')}${esc(mailReq ? t('sendAgain') : t('sendMinutes'))}</button>` : ''}</section>` : ''}
+      ${manage ? `<button class="btn" type="button" id="sendMin">${icon('mail')}${esc(mailReq && mailReq.error !== 'NOT_SENT_BY_CHOICE' ? t('sendAgain') : t('sendMinutes'))}</button>` : ''}</section>` : ''}
     <section class="card objective-card">
       <div class="grow"><h2 class="small-h">${esc(t('objective'))}</h2><p class="notes">${m.objective ? esc(m.objective) : `<span class="muted">${esc(t('noObjective'))}</span>`}</p></div>
       <div class="prepared"><h2 class="small-h">${esc(t('preparedBy'))}</h2><p>${esc(personName(m.prepared_by || m.chair_id))}</p></div>
@@ -527,6 +527,10 @@ export async function renderMeeting(id) {
   document.getElementById('approveMin')?.addEventListener('click', async (e) => {
     if (!(await confirmDialog(t('confirmApproveSend'), t('approveSend')))) return;
     busy(e.target.closest('button'), async () => { await q(sb.from('email_requests').insert({ kind: 'minutes', meeting_id: m.id }).select('id')); toast(t('minutesQueued')); reload(); });
+  });
+  document.getElementById('finishMin')?.addEventListener('click', async (e) => {
+    if (!(await confirmDialog(t('confirmFinishNoSend'), t('finishNoSend')))) return;
+    busy(e.target.closest('button'), async () => { await q(sb.from('email_requests').insert({ kind: 'minutes', meeting_id: m.id, status: 'skipped', error: 'NOT_SENT_BY_CHOICE' }).select('id')); toast(t('saved')); reload(); });
   });
   $app.querySelectorAll('[data-del-dec]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('decisions').delete().eq('id', b.dataset.delDec); if (error) fail(error); else reload(); }));
   $app.querySelectorAll('[data-edit-dec]').forEach((b) => (b.onclick = () => {

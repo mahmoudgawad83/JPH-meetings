@@ -125,7 +125,7 @@ async function minutesEmail(req) {
 }
 async function processMinutes() {
   let qy = sb.from('email_requests').select('*').eq('kind', 'minutes').order('created_at').limit(20);
-  qy = REQUEST ? qy.eq('id', REQUEST) : qy.eq('status', 'queued');
+  qy = (REQUEST ? qy.eq('id', REQUEST) : qy).eq('status', 'queued'); // never a request finished without sending
   for (const req of must(await qy)) {
     try { await minutesEmail(req); }
     catch (e) {
