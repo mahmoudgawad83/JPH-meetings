@@ -170,3 +170,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Finish without sending (Build 26): review card button "Finish without sending" inserts a minutes `email_requests` row with
   status `skipped`, error `NOT_SENT_BY_CHOICE` (insert policy allows only that or `queued`); meeting locks, page says so and keeps
   "Send minutes". `processMinutes` only ever handles `queued` requests (also when started for a request id).
+- Final minutes upload (Build 27): `meeting_minutes_files` (one per meeting: filename, mime pdf/docx, size ≤ 10 MB, base64
+  `content`; read = can_see_meeting, write = is_meeting_owner). Review card "Upload / Replace final minutes" (+ download /
+  remove); closed meetings show the file with Download. `minutesEmail` attaches it instead of the generated PDF and drops the
+  decisions / actions summary from the e-mail body (the file is the reference).

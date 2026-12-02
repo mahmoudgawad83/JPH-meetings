@@ -884,3 +884,8 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
   .cal-num { align-self: center; }
   .cal-title { font-size: 20px; min-width: 0; }
 }
+/* Final minutes uploaded during the review */
+.final-file { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin: var(--s2) 0 0; }
+.final-file > .icon { color: var(--primary); flex: none; }
+.mail-card.mail-review > .grow { flex: 1 1 calc(100% - 48px); }
+.mail-btns { display: flex; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }

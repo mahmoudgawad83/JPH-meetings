@@ -88,6 +88,9 @@ async function minutesEmail(req) {
   const doc = drawMinutesPdf(new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }), M, await logoDataUrl());
   const pdf = Buffer.from(doc.output('arraybuffer'));
   const fileName = `MOM_${M.title.replace(/[^A-Za-z0-9]+/g, '_')}_${dmy(m.starts_at, TZ).split('/').reverse().join('-')}.pdf`;
+  // Final minutes uploaded during the review (edited in Word): attached instead of the generated PDF.
+  const final = (await sb.from('meeting_minutes_files').select('filename, content').eq('meeting_id', m.id).maybeSingle()).data;
+  const attachment = final ? { filename: final.filename, content: Buffer.from(final.content, 'base64') } : { filename: fileName, content: pdf };
   // Everyone invited (with an e-mail), the chair, the minutes taker, whoever created / closed the meeting or
   // asked for this e-mail, guests and the series' extra recipients.
   const to = [
@@ -105,16 +108,17 @@ async function minutesEmail(req) {
     M.kpis.length ? h2(tt('kpiItem')) + table([tt('kpis'), tt('kpiValue'), tt('kpiTarget'), tt('status')], M.kpis.map((k) => [esc(k.cells[0]), `<b>${esc(k.cells[1])}</b>`, esc(k.cells[2]), k.st === 'none' ? '' : badge(k.cells[3], KST[k.st])]), ['', '20%', '20%', '22%']) : '',
     M.sap.length ? h2(tt('sapTitle')) + table([tt('bloc'), tt('sap_performance'), tt('sap_quality'), tt('sapOffTarget')], M.sap.map((x) => [`<b>${esc(x.cells[0])}</b><br><span style="color:#475569;font-size:12px">${esc(x.cells[1])}</span>`,
       x.st[0] === 'none' ? esc(x.cells[2]) : badge(x.cells[2], KST[x.st[0]]), x.st[1] === 'none' ? esc(x.cells[3]) : badge(x.cells[3], KST[x.st[1]]), `<span style="font-size:12px">${esc(x.cells[4])}</span>`]), ['22%', '16%', '16%', '']) : '',
-    h2(`${tt('decisions')} (${decisions.length})`), list(decisions),
-    h2(`${tt('sec4').replace(/^\d+\.\s*/, '')} (${M.actions.length})`),
-    M.actions.length ? table([tt('colAction'), tt('colOwner'), tt('colDue')], M.actions.map(([a, o, d]) => [esc(a), esc(o), esc(d)]), ['', '24%', '18%']) : p('—', true),
+    // With uploaded final minutes the attachment is the reference: no summary that could differ from it.
+    final ? '' : h2(`${tt('decisions')} (${decisions.length})`) + list(decisions),
+    final ? '' : h2(`${tt('sec4').replace(/^\d+\.\s*/, '')} (${M.actions.length})`),
+    final ? '' : M.actions.length ? table([tt('colAction'), tt('colOwner'), tt('colDue')], M.actions.map(([a, o, d]) => [esc(a), esc(o), esc(d)]), ['', '24%', '18%']) : p('—', true),
     M.next.date ? h2(tt('nextMeetingLbl')) + p(esc(`${M.next.date} · ${M.next.time}${M.next.location ? ` · ${M.next.location}` : ''}${M.next.objective ? ` — ${M.next.objective}` : ''}`)) : '',
-    p(esc(t('mailMinutesAttached', {}, lang)), true),
+    p(esc(t(final ? 'mailMinutesFinalAttached' : 'mailMinutesAttached', {}, lang)), !final),
     button(`${APP}#/meeting/${m.id}`, t('mailOpenMeeting', {}, lang)),
   ].join('');
   const subject = t('mailMinutesSubject', { code: project.code, title: M.title, date: M.info.date }, lang);
   const html = wrap({ title: `${tt('momTitle')} — ${M.title}`, preheader: subject, body, lang, appName: t('appName', {}, lang) });
-  const res = await deliver({ kind: 'minutes', related: m.id, to, subject, html, attachments: [{ filename: fileName, content: pdf }], replyTo: people[m.prepared_by || m.chair_id]?.email || undefined });
+  const res = await deliver({ kind: 'minutes', related: m.id, to, subject, html, attachments: [attachment], replyTo: people[m.prepared_by || m.chair_id]?.email || undefined });
   if (DRY) return;
   if (res.sent) {
     await sb.from('email_requests').update({ status: 'sent', sent_at: new Date().toISOString(), recipients: res.to, error: null }).eq('id', req.id);

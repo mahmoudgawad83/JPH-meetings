@@ -1757,6 +1757,26 @@ create policy email_requests_insert on public.email_requests for insert to authe
     and (status = 'queued' or (status = 'skipped' and error = 'NOT_SENT_BY_CHOICE'))
     and (public.can_manage(public.meeting_project(meeting_id)) or public.is_meeting_owner(meeting_id)));
 
+-- ───────────────────────── Build 27: upload the final minutes (edited in Word) ─────────────────────────
+-- One final file per meeting (PDF or Word, up to 10 MB), uploaded by a meeting owner during the review.
+-- "Approve & send" then attaches it instead of the generated PDF; everyone who sees the meeting can download it.
+create table if not exists public.meeting_minutes_files (
+  meeting_id uuid primary key references public.meetings(id) on delete cascade,
+  filename text not null check (length(filename) between 1 and 200),
+  mime text not null check (mime in ('application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document')),
+  size_bytes int not null check (size_bytes between 1 and 10485760),
+  content text not null,               -- base64
+  uploaded_by uuid default auth.uid() references public.profiles(id),
+  uploaded_at timestamptz not null default now()
+);
+alter table public.meeting_minutes_files enable row level security;
+drop policy if exists minutes_files_read on public.meeting_minutes_files;
+create policy minutes_files_read on public.meeting_minutes_files for select to authenticated using (public.can_see_meeting(meeting_id));
+drop policy if exists minutes_files_write on public.meeting_minutes_files;
+create policy minutes_files_write on public.meeting_minutes_files for all to authenticated
+  using (public.is_meeting_owner(meeting_id)) with check (public.is_meeting_owner(meeting_id));
+grant select, insert, update, delete on public.meeting_minutes_files to authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

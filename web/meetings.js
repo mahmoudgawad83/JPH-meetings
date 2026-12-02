@@ -3,7 +3,7 @@ import { t, getLang, LANGS, LANG_NAMES } from './i18n.js';
 import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, meetingProjects, canCreateMeeting, isMeetingOwner, canNoteMeeting, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
-  fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
+  saveBlob, fmtDur, fmtDate, fmtDateLong, fmtTime, fmtDateTime, toLocalInput, statusBadge, prioBadge, typeBadge, statusLabel, daysLate, fail,
   blocsOf, blocChecks, readBlocs, blocNames, globalProject, levelHtml, groupChips, bindGroupChips, refreshSeries, pickerSearch, personChecks, bindPickers,
 } from './core.js';
 import { sapPanel } from './sap.js';
@@ -152,6 +152,7 @@ async function renderCalendar(params, pf) {
 }
 
 // ───────── New meeting ─────────
+const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 // People invited to a meeting = its attendance rows (series' usual attendees at creation + people added), by name.
 const invitees = (attendance) => [...new Set(attendance.map((a) => a.user_id))].sort((a, b) => (personName(a) || '').localeCompare(personName(b) || ''));
 // "Add / remove people": pick from the project's members (everyone for JPH level); new people are marked present.
@@ -419,6 +420,10 @@ export async function renderMeeting(id) {
   // Closed, minutes e-mails on with review, nothing sent yet: the owners review (and may still correct) before sending.
   const reviewing = m.status === 'closed' && !mailReq && state.settings?.email_minutes !== false && state.settings?.minutes_review !== false;
   const editable = manage && (m.status !== 'closed' || reviewing);
+  // Final minutes edited outside the app (Word) and uploaded during the review: sent instead of the generated PDF.
+  const finalFile = m.status === 'closed' ? (await sb.from('meeting_minutes_files').select('filename, mime, size_bytes, uploaded_by, uploaded_at').eq('meeting_id', m.id).maybeSingle()).data : null;
+  const finalLine = finalFile ? `<p class="small final-file">${icon('file')}<span><strong>${esc(t('finalMinutes'))}:</strong> ${esc(finalFile.filename)} · ${esc(fmtSize(finalFile.size_bytes))} · ${esc(personName(finalFile.uploaded_by) || '—')}, ${esc(fmtDateTime(finalFile.uploaded_at))}</span>
+    <button class="btn ghost sm" type="button" data-final="get">${icon('download')}${esc(t('download'))}</button>${reviewing && manage ? `<button class="btn ghost sm" type="button" data-final="del">${icon('trash')}${esc(t('remove'))}</button>` : ''}</p>` : '';
   const mailState = () => {
     if (!mailReq) return state.settings?.email_minutes === false ? t('minutesOffNote') : t('minutesNotSent');
     if (mailReq.status === 'sent') return t('minutesSentTo', { d: fmtDateTime(mailReq.sent_at), n: mailReq.recipients.length });
@@ -447,9 +452,9 @@ export async function renderMeeting(id) {
         ${editable ? `<button class="btn" type="button" id="editM">${icon('edit')}${esc(t('edit'))}</button>` : ''}
         ${manage && (m.status === 'planned' || isAdmin()) ? `<button class="btn ghost icon-btn" type="button" id="delM" aria-label="${esc(t('delete'))}" title="${esc(t('delete'))}">${icon('trash')}</button>` : ''}
       </div></div>
-    ${reviewing ? `<section class="card mail-card mail-review">${icon('mail')}<div class="grow"><strong>${esc(t('minutesToReview'))}</strong><p class="small">${esc(manage ? t('minutesReviewHint') : t('minutesReviewWait'))}</p></div>
-      ${manage ? `<button class="btn" type="button" id="prevMin">${icon('file')}${esc(t('previewPdf'))}</button><button class="btn" type="button" id="finishMin">${icon('check')}${esc(t('finishNoSend'))}</button><button class="btn primary" type="button" id="approveMin">${icon('mail')}${esc(t('approveSend'))}</button>` : ''}</section>`
-    : m.status === 'closed' ? `<section class="card mail-card mail-${mailReq?.status || 'none'}">${icon('mail')}<div class="grow"><strong>${esc(t('minutesEmail'))}</strong><p class="small">${esc(mailState())}</p></div>
+    ${reviewing ? `<section class="card mail-card mail-review">${icon('mail')}<div class="grow"><strong>${esc(t('minutesToReview'))}</strong><p class="small">${esc(manage ? t('minutesReviewHint') : t('minutesReviewWait'))}</p>${manage ? `<p class="small muted">${esc(t(finalFile ? 'finalWillSend' : 'finalHint'))}</p>` : ''}${finalLine}</div>
+      ${manage ? `<div class="mail-btns"><button class="btn" type="button" id="prevMin">${icon('file')}${esc(t('previewPdf'))}</button><input type="file" id="finalInput" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden><button class="btn" type="button" id="finalUp">${icon('file')}${esc(t(finalFile ? 'replaceFinal' : 'uploadFinal'))}</button><button class="btn" type="button" id="finishMin">${icon('check')}${esc(t('finishNoSend'))}</button><button class="btn primary" type="button" id="approveMin">${icon('mail')}${esc(t('approveSend'))}</button></div>` : ''}</section>`
+    : m.status === 'closed' ? `<section class="card mail-card mail-${mailReq?.status || 'none'}">${icon('mail')}<div class="grow"><strong>${esc(t('minutesEmail'))}</strong><p class="small">${esc(mailState())}</p>${finalLine}</div>
       ${manage ? `<button class="btn" type="button" id="sendMin">${icon('mail')}${esc(mailReq && mailReq.error !== 'NOT_SENT_BY_CHOICE' ? t('sendAgain') : t('sendMinutes'))}</button>` : ''}</section>` : ''}
     <section class="card objective-card">
       <div class="grow"><h2 class="small-h">${esc(t('objective'))}</h2><p class="notes">${m.objective ? esc(m.objective) : `<span class="muted">${esc(t('noObjective'))}</span>`}</p></div>
@@ -527,6 +532,33 @@ export async function renderMeeting(id) {
   document.getElementById('approveMin')?.addEventListener('click', async (e) => {
     if (!(await confirmDialog(t('confirmApproveSend'), t('approveSend')))) return;
     busy(e.target.closest('button'), async () => { await q(sb.from('email_requests').insert({ kind: 'minutes', meeting_id: m.id }).select('id')); toast(t('minutesQueued')); reload(); });
+  });
+  const fin = document.getElementById('finalInput');
+  document.getElementById('finalUp')?.addEventListener('click', () => fin.click());
+  fin?.addEventListener('change', () => {
+    const file = fin.files[0]; fin.value = '';
+    if (!file) return;
+    const mime = /\.pdf$/i.test(file.name) ? 'application/pdf' : /\.docx$/i.test(file.name) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : '';
+    if (!mime) return toast(t('finalBadType'), true);
+    if (file.size > 10 * 1024 * 1024) return toast(t('finalTooBig'), true);
+    busy(document.getElementById('finalUp'), async () => {
+      const content = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+      await q(sb.from('meeting_minutes_files').upsert({ meeting_id: m.id, filename: file.name.slice(-200), mime, size_bytes: file.size, content, uploaded_by: state.profile.id, uploaded_at: new Date().toISOString() }, { onConflict: 'meeting_id' }).select('meeting_id'));
+      toast(t('finalUploaded')); reload();
+    });
+  });
+  $app.querySelector('[data-final=get]')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = (await q(sb.from('meeting_minutes_files').select('filename, mime, content').eq('meeting_id', m.id)))[0];
+    if (!f) return;
+    const bin = atob(f.content), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    saveBlob(new Blob([bytes], { type: f.mime }), f.filename);
+  }));
+  $app.querySelector('[data-final=del]')?.addEventListener('click', async () => {
+    if (!(await confirmDialog(t('confirmRemoveFinal'), t('remove'), true))) return;
+    const { error } = await sb.from('meeting_minutes_files').delete().eq('meeting_id', m.id);
+    if (error) return fail(error);
+    reload();
   });
   document.getElementById('finishMin')?.addEventListener('click', async (e) => {
     if (!(await confirmDialog(t('confirmFinishNoSend'), t('finishNoSend')))) return;
