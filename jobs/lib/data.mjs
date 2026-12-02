@@ -21,7 +21,7 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   const allBlocs = jphMeeting ? [] : must(await sb.from('blocs').select('*').eq('project_id', m.project_id).order('position').order('id'));
   const blocs = m.bloc_ids?.length ? allBlocs.filter((b) => m.bloc_ids.includes(b.id)) : allBlocs.filter((b) => b.active);
   const global = must(await sb.from('projects').select('id').eq('is_global', true)).map((x) => x.id);
-  // Same rule as the app: the meeting's series, plus actions without a series by project / bloc, plus JPH-level ones without a series
+  // Same rule as the app: the meeting's series only (no series: the project's / blocs' actions without a series), plus JPH-level ones without a series
   // (JPH-level meetings, or a series with include_jph).
   const OPENS = ['open', 'in_progress', 'waiting'], notHere = `meeting_id.is.null,meeting_id.neq.${m.id}`;
   let own = sb.from('actions_view').select('*').in('status', OPENS).or(notHere).is('series_id', null);
@@ -29,7 +29,7 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   if (m.bloc_ids?.length) own = own.overlaps('bloc_ids', m.bloc_ids);
   const [inSeries, open, jph, closedHere] = await Promise.all([
     m.series_id ? sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere).then(must) : [],
-    jphMeeting && !m.bloc_ids?.length ? [] : own.order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
+    (jphMeeting ? !m.bloc_ids?.length : m.series_id) ? [] : own.order('due_date', { ascending: true, nullsFirst: false }).order('number').then(must),
     global.length && (jphMeeting || series?.include_jph) ? sb.from('actions_view').select('*').in('project_id', global).is('series_id', null).in('status', OPENS).or(notHere).then(must) : [],
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);

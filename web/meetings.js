@@ -390,9 +390,9 @@ async function loadMeeting(id) {
 // plus actions closed during this meeting (so they stay visible with their new status).
 // Only the meeting's blocs, plus the JPH-level actions (they are followed up in every meeting).
 async function loadFollowup(m) {
-  // A meeting follows up: the open actions of its series (any project), plus actions without a series by the project /
-  // bloc rule (a JPH meeting: JPH-level ones and those of its ticked blocs; JPH-level ones without a series in JPH meetings
-  // and in series with include_jph),
+  // A meeting follows up: the open actions of its series; a project meeting without a series: the project's actions without
+  // a series (its blocs); a JPH meeting: also the actions without a series of its ticked blocs; JPH-level actions without a
+  // series in JPH meetings and in series with include_jph;
   // plus actions closed during this meeting (they stay visible with their new status).
   const blocs = m.bloc_ids?.length ? m.bloc_ids : null;
   const jphMeeting = isGlobal(m.project_id);
@@ -407,7 +407,7 @@ async function loadFollowup(m) {
     ?? (await q(sb.from('meeting_series').select('include_jph').eq('id', m.series_id)))[0]?.include_jph));
   const [series, open, jph, closedHere] = await Promise.all([
     m.series_id ? q(sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere)) : [],
-    jphMeeting && !blocs ? [] : q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
+    (jphMeeting ? !blocs : m.series_id) ? [] : q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
     G && withJph ? q(sb.from('actions_view').select('*').eq('project_id', G.id).is('series_id', null).in('status', OPENS).or(notHere)) : [],
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);

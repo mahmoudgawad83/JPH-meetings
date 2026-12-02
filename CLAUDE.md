@@ -129,8 +129,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   closed_at = closing date (trigger keeps an inserted closed_at); one history comment per action (source, MOM ref, meeting,
   remarks). Duplicates (same description + raised date in the project) are skipped, so re-importing is safe.
 - Actions belong to a series (Build 20): `actions.series_id` (backfilled from the meeting's series; trigger
-  `actions_series_default` fills it from `meeting_id`). A meeting follows up: open actions of its series (any project) +
-  actions without a series by the project / bloc rule + JPH-level actions without a series (`loadFollowup` in meetings.js,
+  `actions_series_default` fills it from `meeting_id`). A meeting follows up (since Build 28b): open actions of its series only;
+  a meeting without a series: actions without a series of its project / blocs; + JPH-level actions without a series (JPH meetings / include_jph) (`loadFollowup` in meetings.js,
   same in `jobs/lib/data.mjs`). `actions_view.series_name`. Actions page: Series filter, "Group by" series (default) /
   project / owner / none (`grouped`), series on rows / cards / dialog (`seriesFor`, `seriesLabel`, `state.series`,
   `refreshSeries` in core.js); Series column in exports (PDF/Word widths by column key); series chosen in the action import.
@@ -182,3 +182,5 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - JPH-level follow-up per series (Build 28): `meeting_series.include_jph` (default off, "Also follow up JPH-level actions" in the
   series dialog, hidden for JPH-level series). JPH-level actions without a series are followed up in JPH-level meetings and in
   series that tick it; nowhere else (`loadFollowup` in meetings.js, same rule in `jobs/lib/data.mjs`; `state.series` carries it).
+- Series-only follow-up (Build 28b): a series meeting no longer pulls the project's actions without a series; those are followed
+  up only in meetings without a series (JPH meetings keep their ticked-bloc rule). Give actions a series to follow them up.
