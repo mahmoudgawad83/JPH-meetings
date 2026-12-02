@@ -1781,6 +1781,73 @@ grant select, insert, update, delete on public.meeting_minutes_files to authenti
 -- when that series ticks "Also follow up JPH-level actions" (off by default).
 alter table public.meeting_series add column if not exists include_jph boolean not null default false;
 
+-- Build 29: follow-up meetings. An action without a series is followed up only in a follow-up meeting created from the
+-- meeting it was raised in (meetings.followup_of), and in that one's follow-ups down the chain. Nowhere else.
+alter table public.meetings add column if not exists followup_of uuid references public.meetings(id) on delete set null;
+create index if not exists meetings_followup_of on public.meetings(followup_of);
+-- The meetings a meeting follows on from: its parent, the parent's parent, … (not itself).
+create or replace function public.meeting_chain(p_meeting uuid) returns setof uuid
+language sql stable security definer set search_path = public as $$
+  with recursive c(id, depth) as (
+    select followup_of, 1 from meetings where id = p_meeting and followup_of is not null
+    union all
+    select m.followup_of, c.depth + 1 from meetings m join c on m.id = c.id where m.followup_of is not null and c.depth < 50)
+  select id from c;
+$$;
+revoke execute on function public.meeting_chain(uuid) from public, anon;
+grant execute on function public.meeting_chain(uuid) to authenticated, service_role;
+
+-- Does meeting p_meeting follow up action a? Its series; no series: raised in a meeting of its chain; JPH-level without a
+-- series: JPH-level meetings and series that tick include_jph.
+create or replace function public.meeting_follows(p_meeting uuid, p_action uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from meetings m join projects mp on mp.id = m.project_id, actions a join projects ap on ap.id = a.project_id
+    where m.id = p_meeting and a.id = p_action and (
+      (a.series_id is not null and a.series_id = m.series_id)
+      or (a.series_id is null and not ap.is_global and a.meeting_id in (select public.meeting_chain(p_meeting)))
+      or (a.series_id is null and ap.is_global and (mp.is_global
+           or exists (select 1 from meeting_series ms where ms.id = m.series_id and ms.include_jph)))));
+$$;
+
+create or replace function public.update_action_status(
+  p_action uuid, p_status text, p_due date, p_comment text default '', p_meeting uuid default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare a public.actions; v_owner boolean;
+begin
+  select * into a from public.actions where id = p_action;
+  if not found or a.project_id not in (select public.my_project_ids()) then raise exception 'NOT_ALLOWED'; end if;
+  v_owner := p_meeting is not null and public.is_meeting_owner(p_meeting) and public.meeting_follows(p_meeting, p_action);
+  if not (public.can_manage(a.project_id) or a.owner_id = auth.uid() or v_owner) then raise exception 'NOT_ALLOWED'; end if;
+  if a.status is distinct from p_status or a.due_date is distinct from p_due then
+    perform set_config('app.meeting_id', coalesce(p_meeting::text, ''), true);
+    perform set_config('app.comment', coalesce(p_comment, ''), true);
+    perform set_config('app.meeting_owner', case when v_owner then '1' else '' end, true);
+    update public.actions set status = p_status, due_date = p_due,
+      closed_meeting_id = case when p_status in ('done','cancelled') then p_meeting end
+    where id = p_action;
+    perform set_config('app.meeting_id', '', true);
+    perform set_config('app.comment', '', true);
+    perform set_config('app.meeting_owner', '', true);
+  else
+    insert into public.action_updates (action_id, meeting_id, comment) values (p_action, p_meeting, coalesce(p_comment, ''));
+  end if;
+end $$;
+revoke execute on function public.update_action_status(uuid,text,date,text,uuid) from public, anon;
+grant execute on function public.update_action_status(uuid,text,date,text,uuid) to authenticated;
+
+-- An action: everything for Managers; otherwise own / created, its series, its meeting, a follow-up meeting of its
+-- meeting that I can see, or (JPH-level, no series) any series of mine.
+create or replace function public.can_see_action(p_project int, p_owner uuid, p_created_by uuid, p_series int, p_blocs int[], p_meeting uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.can_see_all(p_project) or p_owner = auth.uid() or p_created_by = auth.uid()
+    or (p_series is not null and p_series in (select public.my_series_ids()))
+    or (p_meeting is not null and public.can_see_meeting(p_meeting))
+    or (p_series is null and p_meeting is not null and exists (select 1 from meetings f
+          where f.followup_of is not null and p_meeting in (select public.meeting_chain(f.id)) and public.can_see_meeting(f.id)))
+    or (p_series is null and (select is_global from projects where id = p_project) and exists (select 1 from public.my_series_ids()));
+$$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

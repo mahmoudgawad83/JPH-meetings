@@ -224,6 +224,7 @@ Object.assign(T.en, {
   kpiNoTarget: 'No target', kpiPrev: 'previous', kpiCommentPh: 'Comment (optional)', day: 'Day', kpiTrends: 'Last 30 days',
   viewTable: 'View as table', viewCharts: 'View as charts', kpiChartLabel: 'Trend of {k} over 30 days', kpisToday: 'KPIs today',
   kpiNoValue: 'no value yet', kpiItem: 'KPIs of the day', includeKpis: 'Add "KPIs of the day" to the agenda (when the project has KPIs)',
+  planFollowup: 'Plan follow-up meeting', planFollowupHint: 'A new meeting that follows up the open actions raised in this one', planFollowupIntro: 'The new meeting follows up the {n} open action(s) raised here (and those this meeting followed up). Same project, blocs, invitees and guests.', followupTitle: 'Follow-up – {t}', followupOf: 'Follow-up of', followupMeetings: 'Follow-up meetings',
   includeJph: 'Also follow up JPH-level actions', includeJphHint: 'JPH-level actions that belong to no series. Off: this series follows up only its own actions and those of its project / blocs.',
   addKpiItem: 'Add "KPIs of the day"',
   // e-mails
@@ -453,6 +454,7 @@ Object.assign(T.fr, {
   kpiNoTarget: 'Sans objectif', kpiPrev: 'précédent', kpiCommentPh: 'Commentaire (facultatif)', day: 'Jour', kpiTrends: '30 derniers jours',
   viewTable: 'Voir en tableau', viewCharts: 'Voir en graphiques', kpiChartLabel: 'Évolution de {k} sur 30 jours', kpisToday: 'KPI du jour',
   kpiNoValue: 'pas encore de valeur', kpiItem: 'KPI du jour', includeKpis: 'Ajouter « KPI du jour » à l’ordre du jour (si le projet a des KPI)',
+  planFollowup: 'Planifier une réunion de suivi', planFollowupHint: 'Une nouvelle réunion qui suit les actions ouvertes de celle-ci', planFollowupIntro: 'La nouvelle réunion suit les {n} action(s) ouverte(s) de cette réunion (et celles qu’elle suivait). Même projet, blocs, invités et participants externes.', followupTitle: 'Suivi – {t}', followupOf: 'Suivi de', followupMeetings: 'Réunions de suivi',
   includeJph: 'Suivre aussi les actions niveau JPH', includeJphHint: 'Actions niveau JPH rattachées à aucune série. Décoché : cette série ne suit que ses propres actions et celles de son projet / ses blocs.',
   addKpiItem: 'Ajouter « KPI du jour »',
   mailFooter: 'Envoyé automatiquement par JESA AM BU Meetings. Répondez à cet e-mail pour joindre la personne qui l’a préparé.',

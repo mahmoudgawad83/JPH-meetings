@@ -182,5 +182,9 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - JPH-level follow-up per series (Build 28): `meeting_series.include_jph` (default off, "Also follow up JPH-level actions" in the
   series dialog, hidden for JPH-level series). JPH-level actions without a series are followed up in JPH-level meetings and in
   series that tick it; nowhere else (`loadFollowup` in meetings.js, same rule in `jobs/lib/data.mjs`; `state.series` carries it).
-- Series-only follow-up (Build 28b): a series meeting no longer pulls the project's actions without a series; those are followed
-  up only in meetings without a series (JPH meetings keep their ticked-bloc rule). Give actions a series to follow them up.
+- Follow-up rule (Build 29): a meeting follows up its series' open actions; actions WITHOUT a series only in a follow-up meeting of
+  the meeting they were raised in (`meetings.followup_of`, chain via `meeting_chain(meeting)`; "Plan follow-up meeting" button on
+  meetings without a series, `followupMeetingDialog`: same project / blocs / KPIs, invitees and guests copied); JPH-level ones
+  without a series in JPH meetings and `include_jph` series. Nothing else (the JPH ticked-bloc pull is gone). SQL
+  `meeting_follows(meeting, action)` scopes `update_action_status`; `can_see_action` lets people of a follow-up meeting see the
+  chain's actions. Same rule in `loadFollowup` (meetings.js) and `jobs/lib/data.mjs`. Meeting page shows "Follow-up of" / "Follow-up meetings".

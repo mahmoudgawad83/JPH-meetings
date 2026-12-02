@@ -180,9 +180,9 @@ async function inviteDialog(m, current, onDone) {
 }
 
 // Creates the meeting, its agenda (follow-up first, then the series template), usual attendees and guests.
-async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective, bloc_ids, kpi_ids, show_sap }) {
+async function createMeeting({ project_id, series, title, starts_at, location, chair_id, objective, bloc_ids, kpi_ids, show_sap, followup_of = null }) {
   const m = await q(sb.from('meetings').insert({
-    project_id, series_id: series?.id || null, title, starts_at, location, chair_id, prepared_by: chair_id,
+    project_id, series_id: series?.id || null, followup_of, title, starts_at, location, chair_id, prepared_by: chair_id,
     bloc_ids: bloc_ids ?? series?.bloc_ids ?? [], owner_ids: series?.owner_ids || [],
     kpi_ids: kpi_ids !== undefined ? kpi_ids : series?.kpi_ids ?? null, show_sap: show_sap ?? series?.show_sap ?? true,
     objective: objective ?? series?.default_objective ?? '',
@@ -213,6 +213,41 @@ async function createMeeting({ project_id, series, title, starts_at, location, c
 // "Name; Company; e-mail; phone" per line ⇄ [{name, company, email, phone}]
 const guestsToText = (list) => (list || []).map((g) => [g.name, g.company, g.email, g.phone].map((x) => x || '').join('; ').replace(/(; )+$/, '')).join('\n');
 const textToGuests = (txt) => txt.split('\n').map((l) => l.split(';').map((x) => x.trim())).filter((x) => x[0]).map(([name, company = '', email = '', phone = '']) => ({ name, company, email, phone }));
+// "Plan follow-up meeting" (meetings without a series): a new meeting of the same project / blocs that follows up the
+// open actions raised here (and in the meetings this one follows on from). Same invitees and guests.
+async function followupMeetingDialog(m, attendance, guests, raised) {
+  let members = await projectMembers(m.project_id);
+  if (!members.some((x) => x.id === state.profile.id)) members = [{ id: state.profile.id, full_name: state.profile.full_name }, ...members];
+  const chair = m.chair_id || state.profile.id;
+  const next = new Date(m.starts_at); next.setDate(next.getDate() + 7);
+  const local = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const open = raised.filter((a) => ['open', 'in_progress', 'waiting'].includes(a.status)).length;
+  openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('planFollowup'), esc(m.title))}
+    <p class="small muted" style="margin:0">${esc(t('planFollowupIntro', { n: open }))}</p>
+    <label class="field"><span class="lbl">${esc(t('title'))}</span><input class="input" name="title" value="${esc(t('followupTitle', { t: m.title }))}"></label>
+    <div class="form-grid three">
+      <label class="field"><span class="lbl">${esc(t('dateTime'))}</span><input class="input" type="datetime-local" name="starts_at" value="${local(next)}"></label>
+      <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="location" value="${esc(m.location || '')}"></label>
+      <label class="field"><span class="lbl">${esc(t('chair'))}</span><select class="input" name="chair_id">${members.map((x) => `<option value="${x.id}" ${x.id === chair ? 'selected' : ''}>${esc(x.full_name || x.username)}</option>`).join('')}</select></label>
+    </div>
+    <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('createMeeting'))}</button></div></form>`, (d) => {
+    const f = d.querySelector('form'), el = f.elements;
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      if (!validate(f, { title: (v) => (v ? '' : t('required')), starts_at: (v) => (v ? '' : t('required')) })) return;
+      busy(f.querySelector('[type=submit]'), async () => {
+        const nm = await createMeeting({ project_id: m.project_id, series: null, followup_of: m.id, title: el.title.value.trim(),
+          starts_at: new Date(el.starts_at.value).toISOString(), location: el.location.value.trim(), chair_id: el.chair_id.value || state.profile.id,
+          objective: '', bloc_ids: m.bloc_ids || [], kpi_ids: m.kpi_ids ?? null, show_sap: m.show_sap });
+        const att = invitees(attendance).filter(Boolean).map((u) => ({ meeting_id: nm.id, user_id: u, status: 'present' }));
+        if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
+        const gs = (guests || []).map((g) => ({ meeting_id: nm.id, name: g.name, company: g.company || '', email: g.email || '', phone: g.phone || '' }));
+        if (gs.length) await q(sb.from('meeting_guests').insert(gs).select('id'));
+        d.close(); toast(t('meetingCreated')); location.hash = `#/meeting/${nm.id}`;
+      });
+    };
+  });
+}
 async function newMeetingDialog(projectId) {
   const projects = meetingProjects();
   if (!projects.length) return;
@@ -390,29 +425,24 @@ async function loadMeeting(id) {
 // plus actions closed during this meeting (so they stay visible with their new status).
 // Only the meeting's blocs, plus the JPH-level actions (they are followed up in every meeting).
 async function loadFollowup(m) {
-  // A meeting follows up: the open actions of its series; a project meeting without a series: the project's actions without
-  // a series (its blocs); a JPH meeting: also the actions without a series of its ticked blocs; JPH-level actions without a
-  // series in JPH meetings and in series with include_jph;
-  // plus actions closed during this meeting (they stay visible with their new status).
-  const blocs = m.bloc_ids?.length ? m.bloc_ids : null;
+  // A meeting follows up: the open actions of its series; actions without a series only in a follow-up meeting of the
+  // meeting they were raised in (meetings.followup_of, down the chain); JPH-level actions without a series in JPH-level
+  // meetings and in series with include_jph; plus actions closed during this meeting (they stay visible with their new status).
   const jphMeeting = isGlobal(m.project_id);
   const OPENS = ['open', 'in_progress', 'waiting'];
   const notHere = `meeting_id.is.null,meeting_id.neq.${m.id}`;
-  let own = sb.from('actions_view').select('*').in('status', OPENS).or(notHere).is('series_id', null);
-  own = jphMeeting ? own.eq('is_global', false) : own.eq('project_id', m.project_id);
-  if (blocs) own = own.overlaps('bloc_ids', blocs);
   const G = globalProject();
-  // JPH-level actions without a series: in JPH-level meetings, and in project series that ask for them.
   const withJph = jphMeeting || Boolean(m.series_id && (state.series.find((s) => s.id === m.series_id)?.include_jph
     ?? (await q(sb.from('meeting_series').select('include_jph').eq('id', m.series_id)))[0]?.include_jph));
-  const [series, open, jph, closedHere] = await Promise.all([
+  const chain = m.followup_of ? (await q(sb.rpc('meeting_chain', { p_meeting: m.id }))).map((x) => (typeof x === 'string' ? x : Object.values(x)[0])) : [];
+  const [series, fromChain, jph, closedHere] = await Promise.all([
     m.series_id ? q(sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere)) : [],
-    (jphMeeting ? !blocs : m.series_id) ? [] : q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
+    chain.length ? q(sb.from('actions_view').select('*').is('series_id', null).eq('is_global', false).in('meeting_id', chain).in('status', OPENS)) : [],
     G && withJph ? q(sb.from('actions_view').select('*').eq('project_id', G.id).is('series_id', null).in('status', OPENS).or(notHere)) : [],
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);
   const seen = new Set();
-  const rows = [...series, ...open, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)].filter((a) => !seen.has(a.id) && seen.add(a.id));
+  const rows = [...series, ...fromChain, ...jph, ...closedHere.filter((a) => a.meeting_id !== m.id)].filter((a) => !seen.has(a.id) && seen.add(a.id));
   return rows.sort((a, b) => (Number(b.overdue) - Number(a.overdue)) || String(a.due_date || '9').localeCompare(String(b.due_date || '9')) || a.number - b.number);
 }
 
@@ -445,13 +475,21 @@ export async function renderMeeting(id) {
   const totalMin = agenda.reduce((s, i) => s + (i.duration_min || 0), 0);
   const totalAct = agenda.reduce((s, i) => s + (i.actual_seconds || 0), 0);
 
+  // Follow-up meetings: the meeting this one follows on from, and the ones planned from it.
+  const [fuParent, fuChildren] = await Promise.all([
+    m.followup_of ? q(sb.from('meetings').select('id, title, starts_at').eq('id', m.followup_of)) : [],
+    q(sb.from('meetings').select('id, title, starts_at').eq('followup_of', m.id).order('starts_at')),
+  ]);
+  const fuLink = (x) => `<a href="#/meeting/${x.id}">${esc(x.title)} (${esc(fmtDate(x.starts_at))})</a>`;
+  const fuLinks = (fuParent.length || fuChildren.length) ? `<p class="small muted" style="margin:4px 0 0">${fuParent.length ? `${esc(t('followupOf'))}: ${fuLink(fuParent[0])}` : ''}${fuParent.length && fuChildren.length ? ' · ' : ''}${fuChildren.length ? `${esc(t('followupMeetings'))}: ${fuChildren.map(fuLink).join(', ')}` : ''}</p>` : '';
   render('meetings', `<div class="page-head"><div>
       <a class="small back-link" href="#/meetings">${icon('back')}${esc(t('meetings'))}</a>
       <h1>${esc(m.title)}</h1>
-      <p class="muted row wrap" style="gap:6px;margin-top:6px">${mtgBadge(m)}<span>${esc(project?.code || '')}${blocLabel(m) ? ` · ${esc(blocLabel(m))}` : ''}</span>·<span>${esc(fmtDateLong(m.starts_at))} ${esc(fmtTime(m.starts_at))}</span>${m.location ? `·<span>${icon('pin')}${esc(m.location)}</span>` : ''}·<span>${esc(t('chair'))}: ${esc(personName(m.chair_id))}</span>·<span title="${esc(t('ownersHint'))}">${icon('shield')}${esc(t('owners'))}: ${esc((m.owner_ids || []).map(personName).join(', ') || '—')}</span></p></div>
+      <p class="muted row wrap" style="gap:6px;margin-top:6px">${mtgBadge(m)}<span>${esc(project?.code || '')}${blocLabel(m) ? ` · ${esc(blocLabel(m))}` : ''}</span>·<span>${esc(fmtDateLong(m.starts_at))} ${esc(fmtTime(m.starts_at))}</span>${m.location ? `·<span>${icon('pin')}${esc(m.location)}</span>` : ''}·<span>${esc(t('chair'))}: ${esc(personName(m.chair_id))}</span>·<span title="${esc(t('ownersHint'))}">${icon('shield')}${esc(t('owners'))}: ${esc((m.owner_ids || []).map(personName).join(', ') || '—')}</span></p>${fuLinks}</div>
       <div class="row wrap">
         ${manage && m.status !== 'closed' ? `<a class="btn primary" href="#/run/${m.id}">${icon(m.status === 'in_progress' ? 'screen' : 'play')}${esc(t(m.status === 'in_progress' ? 'resumeMeeting' : 'startMeeting'))}</a>` : ''}
         ${!manage && m.status === 'in_progress' ? `<a class="btn primary" href="#/run/${m.id}">${icon('screen')}${esc(t('followMeeting'))}</a>` : ''}
+        ${!m.series_id && canCreateMeeting(m.project_id) ? `<button class="btn" type="button" id="planFu" title="${esc(t('planFollowupHint'))}">${icon('plus')}${esc(t('planFollowup'))}</button>` : ''}
         ${m.status !== 'closed' ? `<button class="btn" type="button" id="addCal" title="${esc(t('addToCalendarHint'))}">${icon('calendar')}${esc(t('addToCalendar'))}</button>` : ''}
         <div style="position:relative"><button class="btn" type="button" id="minBtn" aria-haspopup="true" aria-expanded="false">${icon('download')}${esc(t('minutes'))}</button>
           <div class="menu" id="minMenu" hidden><button class="btn ghost" type="button" data-fmt="pdf">${icon('file')}PDF</button><button class="btn ghost" type="button" data-fmt="docx">${icon('file')}Word (.docx)</button></div></div>
@@ -523,6 +561,7 @@ export async function renderMeeting(id) {
   live(['meetings', 'agenda_items', 'attendance', 'decisions', 'actions', 'action_updates', 'meeting_guests', 'email_requests', 'kpi_values', 'sap_values'], reload);
   bindActionCards($app, reload);
   document.getElementById('addCal')?.addEventListener('click', () => meetingIcs(m, agenda));
+  document.getElementById('planFu')?.addEventListener('click', () => followupMeetingDialog(m, attendance, guests, raised));
   document.getElementById('addAct')?.addEventListener('click', () => actionDialog({ projectId: m.project_id, meetingId: m.id, seriesId: m.series_id, blocIds: meetingBlocs(m), onSaved: reload }));
   const mb = document.getElementById('minBtn'), mm = document.getElementById('minMenu');
   mb.onclick = (e) => { e.stopPropagation(); mm.hidden = !mm.hidden; mb.setAttribute('aria-expanded', String(!mm.hidden)); if (!mm.hidden) document.addEventListener('click', () => { mm.hidden = true; }, { once: true }); };
