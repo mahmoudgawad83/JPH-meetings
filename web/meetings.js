@@ -328,10 +328,11 @@ async function seriesDialog(s) {
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
     <label class="check"><input type="checkbox" name="include_kpis" ${s?.include_kpis ?? true ? 'checked' : ''}><span>${esc(t('includeKpis'))}</span></label>
     <div id="kpiPick"></div>
+    <label class="check" id="jphOpt" ${isGlobal(pid) ? 'hidden' : ''}><input type="checkbox" name="include_jph" ${s?.include_jph ? 'checked' : ''}><span>${esc(t('includeJph'))}<br><span class="small muted">${esc(t('includeJphHint'))}</span></span></label>
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); d.querySelector('#jphOpt').hidden = isGlobal(pid); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
     bindGroupChips(d); bindPickers(d); dlg = d;
     const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
     el.include_kpis.addEventListener('change', syncKpi);
@@ -353,7 +354,7 @@ async function seriesDialog(s) {
           owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value),
           viewer_ids: [...f.querySelectorAll('[name=viewer]:checked')].map((c) => c.value), viewer_group_ids: [...f.querySelectorAll('[name=vgrp]:checked')].map((c) => Number(c.value)),
           external_recipients: emails().map((email) => ({ email })),
-          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked,
+          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked, include_jph: !isGlobal(pid) && el.include_jph.checked,
           bloc_ids: readBlocs(f), ...readKpiPick(d.querySelector('#kpiPick')),
         };
         if (s) { row.active = el.active.checked; await q(sb.from('meeting_series').update(row).eq('id', s.id).select('id')); }
@@ -390,7 +391,8 @@ async function loadMeeting(id) {
 // Only the meeting's blocs, plus the JPH-level actions (they are followed up in every meeting).
 async function loadFollowup(m) {
   // A meeting follows up: the open actions of its series (any project), plus actions without a series by the project /
-  // bloc rule (a JPH meeting: JPH-level ones and those of its ticked blocs; JPH-level ones without a series everywhere),
+  // bloc rule (a JPH meeting: JPH-level ones and those of its ticked blocs; JPH-level ones without a series in JPH meetings
+  // and in series with include_jph),
   // plus actions closed during this meeting (they stay visible with their new status).
   const blocs = m.bloc_ids?.length ? m.bloc_ids : null;
   const jphMeeting = isGlobal(m.project_id);
@@ -400,10 +402,13 @@ async function loadFollowup(m) {
   own = jphMeeting ? own.eq('is_global', false) : own.eq('project_id', m.project_id);
   if (blocs) own = own.overlaps('bloc_ids', blocs);
   const G = globalProject();
+  // JPH-level actions without a series: in JPH-level meetings, and in project series that ask for them.
+  const withJph = jphMeeting || Boolean(m.series_id && (state.series.find((s) => s.id === m.series_id)?.include_jph
+    ?? (await q(sb.from('meeting_series').select('include_jph').eq('id', m.series_id)))[0]?.include_jph));
   const [series, open, jph, closedHere] = await Promise.all([
     m.series_id ? q(sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere)) : [],
     jphMeeting && !blocs ? [] : q(own.order('due_date', { ascending: true, nullsFirst: false }).order('number')),
-    G ? q(sb.from('actions_view').select('*').eq('project_id', G.id).is('series_id', null).in('status', OPENS).or(notHere)) : [],
+    G && withJph ? q(sb.from('actions_view').select('*').eq('project_id', G.id).is('series_id', null).in('status', OPENS).or(notHere)) : [],
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);
   const seen = new Set();

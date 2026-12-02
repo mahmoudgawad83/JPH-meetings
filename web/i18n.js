@@ -224,6 +224,7 @@ Object.assign(T.en, {
   kpiNoTarget: 'No target', kpiPrev: 'previous', kpiCommentPh: 'Comment (optional)', day: 'Day', kpiTrends: 'Last 30 days',
   viewTable: 'View as table', viewCharts: 'View as charts', kpiChartLabel: 'Trend of {k} over 30 days', kpisToday: 'KPIs today',
   kpiNoValue: 'no value yet', kpiItem: 'KPIs of the day', includeKpis: 'Add "KPIs of the day" to the agenda (when the project has KPIs)',
+  includeJph: 'Also follow up JPH-level actions', includeJphHint: 'JPH-level actions that belong to no series. Off: this series follows up only its own actions and those of its project / blocs.',
   addKpiItem: 'Add "KPIs of the day"',
   // e-mails
   mailFooter: 'Sent automatically by JESA AM BU Meetings. Reply to this e-mail to reach the person who prepared it.',
@@ -452,6 +453,7 @@ Object.assign(T.fr, {
   kpiNoTarget: 'Sans objectif', kpiPrev: 'précédent', kpiCommentPh: 'Commentaire (facultatif)', day: 'Jour', kpiTrends: '30 derniers jours',
   viewTable: 'Voir en tableau', viewCharts: 'Voir en graphiques', kpiChartLabel: 'Évolution de {k} sur 30 jours', kpisToday: 'KPI du jour',
   kpiNoValue: 'pas encore de valeur', kpiItem: 'KPI du jour', includeKpis: 'Ajouter « KPI du jour » à l’ordre du jour (si le projet a des KPI)',
+  includeJph: 'Suivre aussi les actions niveau JPH', includeJphHint: 'Actions niveau JPH rattachées à aucune série. Décoché : cette série ne suit que ses propres actions et celles de son projet / ses blocs.',
   addKpiItem: 'Ajouter « KPI du jour »',
   mailFooter: 'Envoyé automatiquement par JESA AM BU Meetings. Répondez à cet e-mail pour joindre la personne qui l’a préparé.',
   mailFooterAuto: 'Envoyé automatiquement par JESA AM BU Meetings.',

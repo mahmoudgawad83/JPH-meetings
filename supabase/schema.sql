@@ -1777,6 +1777,10 @@ create policy minutes_files_write on public.meeting_minutes_files for all to aut
   using (public.is_meeting_owner(meeting_id)) with check (public.is_meeting_owner(meeting_id));
 grant select, insert, update, delete on public.meeting_minutes_files to authenticated;
 
+-- Build 28: JPH-level actions without a series are followed up in JPH-level meetings, and in a project series only
+-- when that series ticks "Also follow up JPH-level actions" (off by default).
+alter table public.meeting_series add column if not exists include_jph boolean not null default false;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

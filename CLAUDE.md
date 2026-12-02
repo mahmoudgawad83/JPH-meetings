@@ -179,3 +179,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   diffs with the meeting's raised actions (by ref; rows without ref matched by description, else new), preview with ticks; applies
   description / owner (account by name, else owner_text) via update, due via `update_action_status` (comment "Updated from the
   final minutes"), new rows inserted with the meeting's series / blocs. Rows missing from the file are only flagged.
+- JPH-level follow-up per series (Build 28): `meeting_series.include_jph` (default off, "Also follow up JPH-level actions" in the
+  series dialog, hidden for JPH-level series). JPH-level actions without a series are followed up in JPH-level meetings and in
+  series that tick it; nowhere else (`loadFollowup` in meetings.js, same rule in `jobs/lib/data.mjs`; `state.series` carries it).

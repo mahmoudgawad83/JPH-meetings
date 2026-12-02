@@ -225,7 +225,7 @@ export function bindGroupChips(root) {
 }
 // ───────── Meeting series (actions belong to one) ─────────
 export async function refreshSeries() {
-  const { data, error } = await sb.from('meeting_series').select('id, name, project_id, active').order('name');
+  const { data, error } = await sb.from('meeting_series').select('id, name, project_id, active, include_jph').order('name');
   if (!error) state.series = data || [];
   return state.series;
 }
