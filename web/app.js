@@ -697,6 +697,7 @@ async function adminSettings(pane) {
       <label class="field"><span class="lbl">${esc(t('timezone'))}</span><input class="input" name="timezone" value="${esc(s.timezone)}"></label>
     </div>
     <label class="check"><input type="checkbox" name="email_minutes" ${s.email_minutes ? 'checked' : ''}><span>${esc(t('emailMinutes'))}</span></label>
+    <label class="check" style="margin-inline-start:var(--s5)"><input type="checkbox" name="minutes_review" ${s.minutes_review !== false ? 'checked' : ''}><span>${esc(t('minutesReviewSetting'))}</span></label>
     <fieldset class="stack-sm" style="border-top:1px solid var(--border);padding-top:var(--s4)">
       <label class="check"><input type="checkbox" name="email_reminders" ${s.email_reminders ? 'checked' : ''}><span>${esc(t('emailReminders'))}</span></label>
       <div class="form-grid two">
@@ -762,7 +763,7 @@ async function adminSettings(pane) {
       const el = f.elements;
       const row = {
         sender_name: el.sender_name.value.trim(), timezone: el.timezone.value.trim(),
-        email_minutes: el.email_minutes.checked, email_reminders: el.email_reminders.checked, email_weekly: el.email_weekly.checked,
+        email_minutes: el.email_minutes.checked, minutes_review: el.minutes_review.checked, email_reminders: el.email_reminders.checked, email_weekly: el.email_weekly.checked,
         reminder_time: el.reminder_time.value, reminder_days_ahead: Number(el.reminder_days_ahead.value),
         weekly_day: Number(el.weekly_day.value), weekly_time: el.weekly_time.value, weekly_recipients: emails(), weekly_language: el.weekly_language.value,
         look: el.look.value || 'classic',

@@ -162,3 +162,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Guests as action owners: in the action dialog the Owner list adds the meeting's guests (`meetingGuests`, value `guest:<id>`);
   saving sets `owner_id` null and `owner_text` = `guestLabel` ("Name (Company)"), so minutes / exports show it. Reopening selects
   the guest again; "Send a reminder" pre-fills the guest's e-mail. No schema change.
+- Minutes review (Build 25): `settings.minutes_review` (default on, Admin › Settings under "Send minutes"). Closing no longer
+  queues the minutes e-mail (trigger `queue_minutes_email` only when review is off). Meeting page `reviewing` = closed + minutes
+  e-mails on + review on + no minutes request yet: amber "Minutes to review" card (Preview PDF, "Approve & send" inserts the
+  `email_requests` minutes row); while reviewing, owners can still edit agenda notes, attendance, guests, decisions (edit /
+  delete) and raise actions. Others see "being reviewed".

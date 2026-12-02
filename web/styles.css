@@ -419,6 +419,8 @@ kbd { font: 600 12px/1 Inter, sans-serif; border: 1px solid rgba(255,255,255,.6)
 .mail-card > .icon { color: var(--primary); }
 .mail-card.mail-sent { border-color: #A7F3D0; background: #F7FDFA; }
 .mail-card.mail-error, .mail-card.mail-skipped { border-color: #FECACA; background: #FFFBFB; }
+.mail-card.mail-review { border-color: #FCD34D; background: #FFFBEB; }
+.mail-card.mail-review > .icon { color: #B45309; }
 .badge.rq-sent { background: var(--st-done-bg); color: var(--st-done-fg); }
 .badge.rq-error, .badge.rq-skipped { background: #FEE2E2; color: #991B1B; }
 .badge.rq-queued { background: #DBEAFE; color: #1E40AF; }

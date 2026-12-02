@@ -414,9 +414,11 @@ export async function renderMeeting(id) {
   const data = await loadMeeting(id);
   const { m, agenda, attendance, decisions, raised, reviews, project, guests } = data;
   const manage = isMeetingOwner(m), note = canNoteMeeting(m);
-  const editable = manage && m.status !== 'closed';
   const members = await projectMembers(m.project_id);
   const mailReq = m.status === 'closed' ? (await q(sb.from('email_requests').select('*').eq('meeting_id', m.id).order('created_at', { ascending: false }).limit(1)))[0] : null;
+  // Closed, minutes e-mails on with review, nothing sent yet: the owners review (and may still correct) before sending.
+  const reviewing = m.status === 'closed' && !mailReq && state.settings?.email_minutes !== false && state.settings?.minutes_review !== false;
+  const editable = manage && (m.status !== 'closed' || reviewing);
   const mailState = () => {
     if (!mailReq) return state.settings?.email_minutes === false ? t('minutesOffNote') : t('minutesNotSent');
     if (mailReq.status === 'sent') return t('minutesSentTo', { d: fmtDateTime(mailReq.sent_at), n: mailReq.recipients.length });
@@ -445,7 +447,9 @@ export async function renderMeeting(id) {
         ${editable ? `<button class="btn" type="button" id="editM">${icon('edit')}${esc(t('edit'))}</button>` : ''}
         ${manage && (m.status === 'planned' || isAdmin()) ? `<button class="btn ghost icon-btn" type="button" id="delM" aria-label="${esc(t('delete'))}" title="${esc(t('delete'))}">${icon('trash')}</button>` : ''}
       </div></div>
-    ${m.status === 'closed' ? `<section class="card mail-card mail-${mailReq?.status || 'none'}">${icon('mail')}<div class="grow"><strong>${esc(t('minutesEmail'))}</strong><p class="small">${esc(mailState())}</p></div>
+    ${reviewing ? `<section class="card mail-card mail-review">${icon('mail')}<div class="grow"><strong>${esc(t('minutesToReview'))}</strong><p class="small">${esc(manage ? t('minutesReviewHint') : t('minutesReviewWait'))}</p></div>
+      ${manage ? `<button class="btn" type="button" id="prevMin">${icon('file')}${esc(t('previewPdf'))}</button><button class="btn primary" type="button" id="approveMin">${icon('mail')}${esc(t('approveSend'))}</button>` : ''}</section>`
+    : m.status === 'closed' ? `<section class="card mail-card mail-${mailReq?.status || 'none'}">${icon('mail')}<div class="grow"><strong>${esc(t('minutesEmail'))}</strong><p class="small">${esc(mailState())}</p></div>
       ${manage ? `<button class="btn" type="button" id="sendMin">${icon('mail')}${esc(mailReq ? t('sendAgain') : t('sendMinutes'))}</button>` : ''}</section>` : ''}
     <section class="card objective-card">
       <div class="grow"><h2 class="small-h">${esc(t('objective'))}</h2><p class="notes">${m.objective ? esc(m.objective) : `<span class="muted">${esc(t('noObjective'))}</span>`}</p></div>
@@ -488,10 +492,10 @@ export async function renderMeeting(id) {
       </section>
     </div>
     <section class="stack" style="margin-top:var(--s5)">
-      <div class="row" style="justify-content:space-between"><h2>${esc(t('actionsRaised'))} <span class="muted">(${raised.length})</span></h2>${note && m.status !== 'closed' ? `<button class="btn" type="button" id="addAct">${icon('plus')}${esc(t('newAction'))}</button>` : ''}</div>
+      <div class="row" style="justify-content:space-between"><h2>${esc(t('actionsRaised'))} <span class="muted">(${raised.length})</span></h2>${note && (m.status !== 'closed' || reviewing) ? `<button class="btn" type="button" id="addAct">${icon('plus')}${esc(t('newAction'))}</button>` : ''}</div>
       <div class="stack-sm" id="raised">${raised.map((a) => actionRow(a, { showProject: false })).join('') || `<p class="muted small">—</p>`}</div>
       <h2>${esc(t('decisions'))} <span class="muted">(${decisions.length})</span></h2>
-      <ul class="decision-list">${decisions.map((dd) => `<li>${icon('decision')}<span>${esc(dd.text)}</span></li>`).join('') || `<li class="muted small">—</li>`}</ul>
+      <ul class="decision-list">${decisions.map((dd) => `<li>${icon('decision')}<span class="grow">${esc(dd.text)}</span>${editable ? `<button class="btn ghost icon-btn sm" type="button" data-edit-dec="${dd.id}" aria-label="${esc(t('editDecision'))}">${icon('edit')}</button><button class="btn ghost icon-btn sm" type="button" data-del-dec="${dd.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>` : ''}</li>`).join('') || `<li class="muted small">—</li>`}</ul>
       ${reviewedIds.size ? `<h2>${esc(t('followupDone'))} <span class="muted">(${reviewedIds.size})</span></h2><p class="small muted">${esc(t('followupDoneHint'))}</p>` : ''}
     </section>
     <form class="card stack" id="nextForm" novalidate style="margin-top:var(--s5)">
@@ -519,6 +523,20 @@ export async function renderMeeting(id) {
     if (error) return fail(error);
     toast(t('deleted')); location.hash = '#/meetings';
   });
+  document.getElementById('prevMin')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { const fresh = await loadMeeting(id); await exportMinutes({ ...fresh, followup: await loadFollowup(fresh.m) }, 'pdf'); }, t('preparing')));
+  document.getElementById('approveMin')?.addEventListener('click', async (e) => {
+    if (!(await confirmDialog(t('confirmApproveSend'), t('approveSend')))) return;
+    busy(e.target.closest('button'), async () => { await q(sb.from('email_requests').insert({ kind: 'minutes', meeting_id: m.id }).select('id')); toast(t('minutesQueued')); reload(); });
+  });
+  $app.querySelectorAll('[data-del-dec]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('decisions').delete().eq('id', b.dataset.delDec); if (error) fail(error); else reload(); }));
+  $app.querySelectorAll('[data-edit-dec]').forEach((b) => (b.onclick = () => {
+    const dd = decisions.find((x) => x.id === b.dataset.editDec);
+    openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('editDecision'))}<label class="field"><span class="sr">${esc(t('decisions'))}</span><textarea class="input" name="text" rows="3">${esc(dd.text)}</textarea></label>
+      <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      f.onsubmit = (ev) => { ev.preventDefault(); const v = f.elements.text.value.trim(); if (!v) return; busy(f.querySelector('[type=submit]'), async () => { await q(sb.from('decisions').update({ text: v }).eq('id', dd.id).select('id')); d.close(); reload(); }); };
+    }, 'narrow');
+  }));
   document.getElementById('sendMin')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
     await q(sb.from('email_requests').insert({ kind: 'minutes', meeting_id: m.id }).select('id'));
     toast(t('minutesQueued')); reload();
@@ -949,7 +967,7 @@ export async function renderRun(id) {
     const { error } = await sb.from('meetings').update({ status: 'closed', closed_at: new Date().toISOString(), closed_by: state.profile.id, current_item_id: null, current_item_since: null }).eq('id', id);
     if (error) return fail(error);
     clearInterval(runTimer); document.removeEventListener('keydown', onKey);
-    toast(t('meetingClosed')); location.hash = `#/meeting/${id}`;
+    toast(state.settings?.email_minutes !== false && state.settings?.minutes_review !== false ? `${t('meetingClosed')} · ${t('minutesToReview')}` : t('meetingClosed')); location.hash = `#/meeting/${id}`;
   }
   function onKey(e) {
     if (!document.body.classList.contains('run-mode')) return document.removeEventListener('keydown', onKey);

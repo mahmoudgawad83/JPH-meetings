@@ -1735,6 +1735,20 @@ end $$;
 revoke execute on function public.send_action_reminder(uuid, uuid[], text[], text) from public, anon;
 grant execute on function public.send_action_reminder(uuid, uuid[], text[], text) to authenticated;
 
+-- ───────────────────────── Build 25: review the minutes before they are sent ─────────────────────────
+-- With "Review minutes before sending" on (Admin › Settings, default on), closing a meeting no longer sends the minutes:
+-- the meeting's owners review them (preview, correct notes / decisions / attendance / actions) and click "Approve & send".
+alter table public.settings add column if not exists minutes_review boolean not null default true;
+create or replace function public.queue_minutes_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status = 'closed' and old.status is distinct from 'closed'
+     and coalesce((select email_minutes and not minutes_review from settings where id = 1), false) then
+    insert into email_requests (kind, meeting_id, created_by) values ('minutes', new.id, auth.uid());
+  end if;
+  return new;
+end $$;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 
