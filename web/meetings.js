@@ -12,6 +12,7 @@ import { exportMinutes } from './exports.js';
 import { kpiGrids, loadKpis, expandKpisForBlocs } from './kpis.js';
 import { live } from './core.js';
 import { meetingIcs, meetingsIcs, seriesIcs } from './ics.js';
+import { syncActionsDialog } from './minutes-sync.js';
 
 const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
 const mtgBadge = (m) => `<span class="badge mtg-${m.status}">${icon(MTG_ICON[m.status])}${esc(t(`mtg_${m.status}`))}</span>`;
@@ -423,7 +424,7 @@ export async function renderMeeting(id) {
   // Final minutes edited outside the app (Word) and uploaded during the review: sent instead of the generated PDF.
   const finalFile = m.status === 'closed' ? (await sb.from('meeting_minutes_files').select('filename, mime, size_bytes, uploaded_by, uploaded_at').eq('meeting_id', m.id).maybeSingle()).data : null;
   const finalLine = finalFile ? `<p class="small final-file">${icon('file')}<span><strong>${esc(t('finalMinutes'))}:</strong> ${esc(finalFile.filename)} · ${esc(fmtSize(finalFile.size_bytes))} · ${esc(personName(finalFile.uploaded_by) || '—')}, ${esc(fmtDateTime(finalFile.uploaded_at))}</span>
-    <button class="btn ghost sm" type="button" data-final="get">${icon('download')}${esc(t('download'))}</button>${reviewing && manage ? `<button class="btn ghost sm" type="button" data-final="del">${icon('trash')}${esc(t('remove'))}</button>` : ''}</p>` : '';
+    <button class="btn ghost sm" type="button" data-final="get">${icon('download')}${esc(t('download'))}</button>${reviewing && manage && finalFile.mime.includes('word') ? `<button class="btn ghost sm" type="button" data-final="sync">${icon('actions')}${esc(t('syncButton'))}</button>` : ''}${reviewing && manage ? `<button class="btn ghost sm" type="button" data-final="del">${icon('trash')}${esc(t('remove'))}</button>` : ''}</p>` : '';
   const mailState = () => {
     if (!mailReq) return state.settings?.email_minutes === false ? t('minutesOffNote') : t('minutesNotSent');
     if (mailReq.status === 'sent') return t('minutesSentTo', { d: fmtDateTime(mailReq.sent_at), n: mailReq.recipients.length });
@@ -544,7 +545,9 @@ export async function renderMeeting(id) {
     busy(document.getElementById('finalUp'), async () => {
       const content = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
       await q(sb.from('meeting_minutes_files').upsert({ meeting_id: m.id, filename: file.name.slice(-200), mime, size_bytes: file.size, content, uploaded_by: state.profile.id, uploaded_at: new Date().toISOString() }, { onConflict: 'meeting_id' }).select('meeting_id'));
-      toast(t('finalUploaded')); reload();
+      toast(t('finalUploaded'));
+      if (mime.includes('word')) await syncActionsDialog({ m, raised, buf: await file.arrayBuffer(), onDone: reload });
+      reload();
     });
   });
   $app.querySelector('[data-final=get]')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
@@ -553,6 +556,13 @@ export async function renderMeeting(id) {
     const bin = atob(f.content), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
     saveBlob(new Blob([bytes], { type: f.mime }), f.filename);
+  }));
+  $app.querySelector('[data-final=sync]')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const f = (await q(sb.from('meeting_minutes_files').select('content').eq('meeting_id', m.id)))[0];
+    if (!f) return;
+    const bin = atob(f.content), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    await syncActionsDialog({ m, raised, buf: bytes.buffer, onDone: reload });
   }));
   $app.querySelector('[data-final=del]')?.addEventListener('click', async () => {
     if (!(await confirmDialog(t('confirmRemoveFinal'), t('remove'), true))) return;

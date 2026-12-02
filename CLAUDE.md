@@ -174,3 +174,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `content`; read = can_see_meeting, write = is_meeting_owner). Review card "Upload / Replace final minutes" (+ download /
   remove); closed meetings show the file with Download. `minutesEmail` attaches it instead of the generated PDF and drops the
   decisions / actions summary from the e-mail body (the file is the reference).
+- Actions from the Word minutes: `web/minutes-sync.js` (no library: zip read with DecompressionStream). Uploading a .docx final
+  file (or "Update actions from this file") reads the Action items table (header = colAction / colOwner / colDue in EN or FR),
+  diffs with the meeting's raised actions (by ref; rows without ref matched by description, else new), preview with ticks; applies
+  description / owner (account by name, else owner_text) via update, due via `update_action_status` (comment "Updated from the
+  final minutes"), new rows inserted with the meeting's series / blocs. Rows missing from the file are only flagged.

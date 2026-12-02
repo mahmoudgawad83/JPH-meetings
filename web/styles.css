@@ -889,3 +889,11 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .final-file > .icon { color: var(--primary); flex: none; }
 .mail-card.mail-review > .grow { flex: 1 1 calc(100% - 48px); }
 .mail-btns { display: flex; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
+.sync-list { max-height: 55vh; overflow: auto; }
+.sync-row { padding: var(--s2) 0; border-bottom: 1px solid var(--border); margin: 0; align-items: flex-start; }
+.sync-row s { color: var(--text-2, #64748b); }
+.badge.sync-new { background: #DBEAFE; color: #1E40AF; }
+.sync-list { max-height: 55vh; overflow: auto; }
+.sync-row { padding: var(--s2) 0; border-bottom: 1px solid var(--border); margin: 0; align-items: flex-start; }
+.sync-row s { color: var(--text-2, #64748b); }
+.badge.sync-new { background: #DBEAFE; color: #1E40AF; }
