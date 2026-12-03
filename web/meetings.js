@@ -193,11 +193,11 @@ async function createMeeting({ project_id, series, title, starts_at, location, c
   const dailyKpis = (await loadKpis(project_id)).filter((k) => !m.kpi_ids || m.kpi_ids.includes(k.id));
   const withKpis = (series?.include_kpis ?? true) && (dailyKpis.length > 0 || (m.show_sap !== false && blocsOf(project_id).some((b) => b.sap_entity)));
   // Every meeting opens with the HSE & Safety moment (the series' own safety line if it has one), then KPIs of the day
-  // (when the project has KPIs), then the follow-up of open actions — only when there is something to follow up: a series,
-  // a follow-up meeting, or a JPH-level meeting. Then the series agenda.
+  // (when the project has KPIs), then the follow-up of open actions — only when there is something to follow up: a series
+  // or a follow-up meeting (JPH-level meetings too). Then the series agenda.
   const tpl = (series?.agenda_template || []).filter((it) => !isSafetyLine(it.title));
   const safetyTpl = (series?.agenda_template || []).find((it) => isSafetyLine(it.title));
-  const withFollowup = Boolean(series || followup_of || isGlobal(project_id));
+  const withFollowup = Boolean(series || followup_of);
   const head = [
     { title: safetyTpl?.title || t('hseItem', {}, lang), is_followup: false, is_kpi: false, duration_min: safetyTpl?.duration_min ?? 5 },
     ...(withKpis ? [{ title: t('kpiItem', {}, lang), is_followup: false, is_kpi: true, duration_min: 5 }] : []),
@@ -365,11 +365,11 @@ async function seriesDialog(s) {
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
     <label class="check"><input type="checkbox" name="include_kpis" ${s?.include_kpis ?? true ? 'checked' : ''}><span>${esc(t('includeKpis'))}</span></label>
     <div id="kpiPick"></div>
-    <label class="check" id="jphOpt" ${isGlobal(pid) ? 'hidden' : ''}><input type="checkbox" name="include_jph" ${s?.include_jph ? 'checked' : ''}><span>${esc(t('includeJph'))}<br><span class="small muted">${esc(t('includeJphHint'))}</span></span></label>
+    <label class="check" id="jphOpt"><input type="checkbox" name="include_jph" ${s?.include_jph ? 'checked' : ''}><span>${esc(t('includeJph'))}<br><span class="small muted">${esc(t('includeJphHint'))}</span></span></label>
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); d.querySelector('#jphOpt').hidden = isGlobal(pid); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
     bindGroupChips(d); bindPickers(d); dlg = d;
     const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
     el.include_kpis.addEventListener('change', syncKpi);
@@ -391,7 +391,7 @@ async function seriesDialog(s) {
           owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value),
           viewer_ids: [...f.querySelectorAll('[name=viewer]:checked')].map((c) => c.value), viewer_group_ids: [...f.querySelectorAll('[name=vgrp]:checked')].map((c) => Number(c.value)),
           external_recipients: emails().map((email) => ({ email })),
-          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked, include_jph: !isGlobal(pid) && el.include_jph.checked,
+          default_objective: el.objective.value.trim(), default_guests: textToGuests(el.guests.value), include_kpis: el.include_kpis.checked, include_jph: el.include_jph.checked,
           bloc_ids: readBlocs(f), ...readKpiPick(d.querySelector('#kpiPick')),
         };
         if (s) { row.active = el.active.checked; await q(sb.from('meeting_series').update(row).eq('id', s.id).select('id')); }
@@ -427,19 +427,18 @@ async function loadMeeting(id) {
 // plus actions closed during this meeting (so they stay visible with their new status).
 // Only the meeting's blocs, plus the JPH-level actions (they are followed up in every meeting).
 async function loadFollowup(m) {
-  // A meeting follows up: the open actions of its series; actions without a series only in a follow-up meeting of the
-  // meeting they were raised in (meetings.followup_of, down the chain); JPH-level actions without a series in JPH-level
-  // meetings and in series with include_jph; plus actions closed during this meeting (they stay visible with their new status).
-  const jphMeeting = isGlobal(m.project_id);
+  // A meeting follows up (JPH-level meetings included): the open actions of its series; actions without a series only in a
+  // follow-up meeting of the meeting they were raised in (meetings.followup_of, down the chain); JPH-level actions without a
+  // series also in series with include_jph; plus actions closed during this meeting (they stay visible with their new status).
   const OPENS = ['open', 'in_progress', 'waiting'];
   const notHere = `meeting_id.is.null,meeting_id.neq.${m.id}`;
   const G = globalProject();
-  const withJph = jphMeeting || Boolean(m.series_id && (state.series.find((s) => s.id === m.series_id)?.include_jph
+  const withJph = Boolean(m.series_id && (state.series.find((s) => s.id === m.series_id)?.include_jph
     ?? (await q(sb.from('meeting_series').select('include_jph').eq('id', m.series_id)))[0]?.include_jph));
   const chain = m.followup_of ? (await q(sb.rpc('meeting_chain', { p_meeting: m.id }))).map((x) => (typeof x === 'string' ? x : Object.values(x)[0])) : [];
   const [series, fromChain, jph, closedHere] = await Promise.all([
     m.series_id ? q(sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere)) : [],
-    chain.length ? q(sb.from('actions_view').select('*').is('series_id', null).eq('is_global', false).in('meeting_id', chain).in('status', OPENS)) : [],
+    chain.length ? q(sb.from('actions_view').select('*').is('series_id', null).in('meeting_id', chain).in('status', OPENS)) : [],
     G && withJph ? q(sb.from('actions_view').select('*').eq('project_id', G.id).is('series_id', null).in('status', OPENS).or(notHere)) : [],
     q(sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number')),
   ]);
@@ -518,7 +517,7 @@ export async function renderMeeting(id) {
             <button class="btn ghost icon-btn sm" type="button" data-up="${it.id}" aria-label="${esc(t('moveUp'))}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
             <button class="btn ghost icon-btn sm" type="button" data-down="${it.id}" aria-label="${esc(t('moveDown'))}" ${i === agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
             <button class="btn ghost icon-btn sm" type="button" data-edit-item="${it.id}" aria-label="${esc(t('edit'))}">${icon('edit')}</button>
-            ${it.is_followup && (m.series_id || m.followup_of || isGlobal(m.project_id)) ? '' : `<button class="btn ghost icon-btn sm" type="button" data-del-item="${it.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>`}</span>` : ''}
+            ${it.is_followup && (m.series_id || m.followup_of) ? '' : `<button class="btn ghost icon-btn sm" type="button" data-del-item="${it.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>`}</span>` : ''}
         </li>`).join('')}</ol>
         ${editable ? `<form class="row wrap" id="addItem" novalidate><label class="field grow" style="min-width:200px"><span class="sr">${esc(t('newItem'))}</span><input class="input" name="title" placeholder="${esc(t('newItemPh'))}"></label>
           <label class="field" style="width:110px"><span class="sr">${esc(t('durationMin'))}</span><input class="input" type="number" min="0" max="600" name="duration_min" placeholder="min"></label>

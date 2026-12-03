@@ -21,13 +21,13 @@ export async function loadMeetingData(sb, id, tz = 'Africa/Casablanca') {
   const blocs = m.bloc_ids?.length ? allBlocs.filter((b) => m.bloc_ids.includes(b.id)) : allBlocs.filter((b) => b.active);
   const global = must(await sb.from('projects').select('id').eq('is_global', true)).map((x) => x.id);
   // Same rule as the app: the meeting's series; actions without a series only in a follow-up meeting of the meeting they
-  // were raised in (down the chain); JPH-level ones without a series in JPH-level meetings or a series with include_jph.
+  // were raised in (down the chain); JPH-level ones without a series also in a series with include_jph (JPH meetings alike).
   const OPENS = ['open', 'in_progress', 'waiting'], notHere = `meeting_id.is.null,meeting_id.neq.${m.id}`;
   const chain = m.followup_of ? must(await sb.rpc('meeting_chain', { p_meeting: m.id })).map((x) => (typeof x === 'string' ? x : Object.values(x)[0])) : [];
   const [inSeries, open, jph, closedHere] = await Promise.all([
     m.series_id ? sb.from('actions_view').select('*').eq('series_id', m.series_id).in('status', OPENS).or(notHere).then(must) : [],
-    chain.length ? sb.from('actions_view').select('*').is('series_id', null).eq('is_global', false).in('meeting_id', chain).in('status', OPENS).then(must) : [],
-    global.length && (jphMeeting || series?.include_jph) ? sb.from('actions_view').select('*').in('project_id', global).is('series_id', null).in('status', OPENS).or(notHere).then(must) : [],
+    chain.length ? sb.from('actions_view').select('*').is('series_id', null).in('meeting_id', chain).in('status', OPENS).then(must) : [],
+    global.length && series?.include_jph ? sb.from('actions_view').select('*').in('project_id', global).is('series_id', null).in('status', OPENS).or(notHere).then(must) : [],
     sb.from('actions_view').select('*').eq('closed_meeting_id', m.id).order('number').then(must),
   ]);
   const seen = new Set();

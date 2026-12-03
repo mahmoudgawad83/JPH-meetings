@@ -1798,15 +1798,15 @@ revoke execute on function public.meeting_chain(uuid) from public, anon;
 grant execute on function public.meeting_chain(uuid) to authenticated, service_role;
 
 -- Does meeting p_meeting follow up action a? Its series; no series: raised in a meeting of its chain; JPH-level without a
--- series: JPH-level meetings and series that tick include_jph.
+-- series: also series that tick include_jph (JPH-level meetings follow the same rules as the others).
 create or replace function public.meeting_follows(p_meeting uuid, p_action uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from meetings m join projects mp on mp.id = m.project_id, actions a join projects ap on ap.id = a.project_id
     where m.id = p_meeting and a.id = p_action and (
       (a.series_id is not null and a.series_id = m.series_id)
-      or (a.series_id is null and not ap.is_global and a.meeting_id in (select public.meeting_chain(p_meeting)))
-      or (a.series_id is null and ap.is_global and (mp.is_global
-           or exists (select 1 from meeting_series ms where ms.id = m.series_id and ms.include_jph)))));
+      or (a.series_id is null and a.meeting_id in (select public.meeting_chain(p_meeting)))
+      or (a.series_id is null and ap.is_global
+           and exists (select 1 from meeting_series ms where ms.id = m.series_id and ms.include_jph))));
 $$;
 
 create or replace function public.update_action_status(

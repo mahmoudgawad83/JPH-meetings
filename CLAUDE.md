@@ -189,5 +189,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `meeting_follows(meeting, action)` scopes `update_action_status`; `can_see_action` lets people of a follow-up meeting see the
   chain's actions. Same rule in `loadFollowup` (meetings.js) and `jobs/lib/data.mjs`. Meeting page shows "Follow-up of" / "Follow-up meetings".
 - Agenda of a new meeting (Build 30): always 1. HSE & Safety moment (series' own safety line if any), then KPIs of the day (when the
-  project has KPIs), then Follow-up of open actions only for a series / follow-up meeting / JPH-level meeting, then the template.
+  project has KPIs), then Follow-up of open actions only for a series / follow-up meeting (JPH-level meetings alike), then the template.
   The follow-up item can be deleted in a meeting with none of those (`createMeeting`, agenda list in meetings.js).
+- JPH as any (Build 30b): JPH-level meetings follow the same rules as the others (no automatic JPH-level follow-up). JPH-level actions
+  without a series: follow-up meetings of their own meeting, or series ticking `include_jph` (tick box shown on JPH series too).
