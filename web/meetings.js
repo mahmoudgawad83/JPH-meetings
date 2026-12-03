@@ -161,19 +161,65 @@ const invitees = (attendance) => [...new Set(attendance.map((a) => a.user_id))].
 async function inviteDialog(m, current, onDone) {
   const members = await projectMembers(m.project_id);
   const list = [...new Map([...members.map((p) => [p.id, p]), ...current.filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()];
+  const guests = await q(sb.from('meeting_guests').select('name, email').eq('meeting_id', m.id));
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('invitePeople'), esc(m.title))}
     <p class="small muted" style="margin:0">${esc(t('invitePeopleHint'))}</p>
+    <div class="import-box">
+      <div class="row wrap" style="gap:8px"><input type="file" id="icsInput" accept=".ics,text/calendar" hidden>
+        <button class="btn sm" type="button" id="icsBtn">${icon('calendar')}${esc(t('importOutlook'))}</button>
+        <button class="btn ghost sm" type="button" id="pasteBtn">${icon('users')}${esc(t('pasteAttendees'))}</button></div>
+      <div id="pasteBox" hidden class="stack-sm" style="margin-top:8px"><textarea class="input" id="pasteTxt" rows="3" placeholder="${esc(t('pasteAttendeesPh'))}"></textarea>
+        <div><button class="btn sm" type="button" id="pasteUse">${esc(t('pasteUse'))}</button></div></div>
+      <div id="impPeople"></div>
+    </div>
     ${pickerSearch('inv')}${groupChips('inv')}<div class="check-grid picker">${personChecks(list, 'inv', current)}</div>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form');
     bindGroupChips(d); bindPickers(d);
+    // Outlook people: project accounts are ticked in the list below; everyone else is proposed as a guest.
+    const inList = new Set(list.map((p) => p.id));
+    const known = new Set(guests.map((g) => (g.email || g.name || '').toLowerCase()));
+    let impList = [], newGuests = [];
+    const take = (people) => {
+      impList = [...impList, ...people];
+      const rows = matchPeople(impList, Object.values(state.people));
+      let ticked = 0;
+      rows.filter((x) => x.user && inList.has(x.user.id)).forEach((x) => {
+        const c = f.querySelector(`[name=inv][value="${x.user.id}"]`);
+        if (c && !c.checked) { c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); }
+        if (c) { ticked += 1; c.closest('label')?.classList.add('imp-hit'); }
+      });
+      newGuests = rows.filter((x) => !(x.user && inList.has(x.user.id)))
+        .map((x) => ({ name: x.user?.full_name || x.name || x.email, company: x.user?.company || '', email: x.email || x.user?.email || '', phone: x.user?.phone || '', account: Boolean(x.user) }))
+        .filter((g) => !known.has((g.email || g.name).toLowerCase()));
+      d.querySelector('#impPeople').innerHTML = `<p class="small" style="margin:10px 0 6px"><strong>${esc(t('impInviteSummary', { a: ticked, g: newGuests.length }))}</strong></p>
+        ${newGuests.length ? `<div class="check-grid picker imp-people">${newGuests.map((g, i) => `<label class="check small"><input type="checkbox" name="impg" value="${i}" checked><span>${esc(g.name)}
+          <span class="badge imp-guest">${esc(t('impGuest'))}</span>${g.account ? ` <span class="muted">${esc(t('impNotMember'))}</span>` : ''}${g.email ? `<br><span class="muted">${esc(g.email)}</span>` : ''}</span></label>`).join('')}</div>` : ''}`;
+    };
+    d.querySelector('#icsBtn').onclick = () => d.querySelector('#icsInput').click();
+    d.querySelector('#icsInput').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const ev = parseIcs(await file.text());
+      if (!ev) return toast(t('importOutlookBad'), true);
+      take([...(ev.organizer ? [ev.organizer] : []), ...ev.people]);
+    };
+    d.querySelector('#pasteBtn').onclick = () => { const b = d.querySelector('#pasteBox'); b.hidden = !b.hidden; if (!b.hidden) d.querySelector('#pasteTxt').focus(); };
+    d.querySelector('#pasteUse').onclick = () => {
+      const add = parseAddresses(d.querySelector('#pasteTxt').value);
+      if (!add.length) return;
+      take(add); d.querySelector('#pasteBox').hidden = true; d.querySelector('#pasteTxt').value = '';
+    };
     f.onsubmit = (e) => {
       e.preventDefault();
       const ticked = [...f.querySelectorAll('[name=inv]:checked')].map((c) => c.value);
       const add = ticked.filter((x) => !current.includes(x)), remove = current.filter((x) => !ticked.includes(x));
+      const gs = [...f.querySelectorAll('[name=impg]:checked')].map((c) => newGuests[Number(c.value)]).filter(Boolean)
+        .map((g) => ({ meeting_id: m.id, name: g.name, company: g.company, email: g.email, phone: g.phone }));
       busy(f.querySelector('[type=submit]'), async () => {
         if (add.length) await q(sb.from('attendance').insert(add.map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }))).select('meeting_id'));
         if (remove.length) await q(sb.from('attendance').delete().eq('meeting_id', m.id).in('user_id', remove).select('meeting_id'));
+        if (gs.length) await q(sb.from('meeting_guests').insert(gs).select('id'));
         d.close(); toast(t('saved')); onDone?.();
       });
     };

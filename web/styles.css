@@ -903,3 +903,5 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .imp-people .badge { font-size: 11px; padding: 1px 6px; margin-inline-start: 4px; }
 .badge.imp-acc { background: #e6f0fc; color: #1d5fae; }
 .badge.imp-guest { background: #fff3e8; color: #9a4a12; }
+
+.check.imp-hit { background: #e6f0fc; border-radius: 6px; }

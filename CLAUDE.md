@@ -198,3 +198,5 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   (or the room resource) / DESCRIPTION (Teams join block cut) / ORGANIZER / ATTENDEE; `parseAddresses` reads an Outlook To/Cc line;
   `matchPeople` = e-mail, then name in any word order). Preview with ticks: project accounts → attendance, others → meeting_guests
   ("account, not in this project" shown). Organizer becomes chair when a member. Imported details are not overwritten by the series.
+  Same import in "Add / remove people" (`inviteDialog`, meeting page and meeting mode): project accounts are ticked (highlighted
+  `.imp-hit`), others proposed as guests (skips guests already on the meeting by e-mail / name), saved with the dialog.
