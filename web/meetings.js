@@ -192,15 +192,17 @@ async function createMeeting({ project_id, series, title, starts_at, location, c
   // "KPIs of the day" when the project has daily KPIs or its blocs are linked to the SAP KPI file.
   const dailyKpis = (await loadKpis(project_id)).filter((k) => !m.kpi_ids || m.kpi_ids.includes(k.id));
   const withKpis = (series?.include_kpis ?? true) && (dailyKpis.length > 0 || (m.show_sap !== false && blocsOf(project_id).some((b) => b.sap_entity)));
-  // With KPIs: 1. HSE & Safety moment, 2. KPIs of the day, 3. follow-up, then the series agenda (its own safety line is not repeated).
-  // Without: follow-up first, then the series agenda.
-  const tpl = (series?.agenda_template || []).filter((it) => !withKpis || !isSafetyLine(it.title));
-  const safetyTpl = withKpis ? (series?.agenda_template || []).find((it) => isSafetyLine(it.title)) : null;
-  const head = withKpis
-    ? [{ title: safetyTpl?.title || t('hseItem', {}, lang), is_followup: false, is_kpi: false, duration_min: safetyTpl?.duration_min ?? 5 },
-      { title: t('kpiItem', {}, lang), is_followup: false, is_kpi: true, duration_min: 5 },
-      { title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 }]
-    : [{ title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 }];
+  // Every meeting opens with the HSE & Safety moment (the series' own safety line if it has one), then KPIs of the day
+  // (when the project has KPIs), then the follow-up of open actions — only when there is something to follow up: a series,
+  // a follow-up meeting, or a JPH-level meeting. Then the series agenda.
+  const tpl = (series?.agenda_template || []).filter((it) => !isSafetyLine(it.title));
+  const safetyTpl = (series?.agenda_template || []).find((it) => isSafetyLine(it.title));
+  const withFollowup = Boolean(series || followup_of || isGlobal(project_id));
+  const head = [
+    { title: safetyTpl?.title || t('hseItem', {}, lang), is_followup: false, is_kpi: false, duration_min: safetyTpl?.duration_min ?? 5 },
+    ...(withKpis ? [{ title: t('kpiItem', {}, lang), is_followup: false, is_kpi: true, duration_min: 5 }] : []),
+    ...(withFollowup ? [{ title: t('followupItem', {}, lang), is_followup: true, is_kpi: false, duration_min: 10 }] : []),
+  ];
   const items = [...head, ...tpl.map((it) => ({ title: it.title, is_followup: false, is_kpi: false, duration_min: it.duration_min ?? null }))]
     .map((it, i) => ({ meeting_id: m.id, position: i, ...it }));
   await q(sb.from('agenda_items').insert(items).select('id'));
@@ -516,7 +518,7 @@ export async function renderMeeting(id) {
             <button class="btn ghost icon-btn sm" type="button" data-up="${it.id}" aria-label="${esc(t('moveUp'))}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
             <button class="btn ghost icon-btn sm" type="button" data-down="${it.id}" aria-label="${esc(t('moveDown'))}" ${i === agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
             <button class="btn ghost icon-btn sm" type="button" data-edit-item="${it.id}" aria-label="${esc(t('edit'))}">${icon('edit')}</button>
-            ${it.is_followup ? '' : `<button class="btn ghost icon-btn sm" type="button" data-del-item="${it.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>`}</span>` : ''}
+            ${it.is_followup && (m.series_id || m.followup_of || isGlobal(m.project_id)) ? '' : `<button class="btn ghost icon-btn sm" type="button" data-del-item="${it.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>`}</span>` : ''}
         </li>`).join('')}</ol>
         ${editable ? `<form class="row wrap" id="addItem" novalidate><label class="field grow" style="min-width:200px"><span class="sr">${esc(t('newItem'))}</span><input class="input" name="title" placeholder="${esc(t('newItemPh'))}"></label>
           <label class="field" style="width:110px"><span class="sr">${esc(t('durationMin'))}</span><input class="input" type="number" min="0" max="600" name="duration_min" placeholder="min"></label>
