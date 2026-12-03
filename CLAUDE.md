@@ -193,3 +193,8 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   The follow-up item can be deleted in a meeting with none of those (`createMeeting`, agenda list in meetings.js).
 - JPH as any (Build 30b): JPH-level meetings follow the same rules as the others (no automatic JPH-level follow-up). JPH-level actions
   without a series: follow-up meetings of their own meeting, or series ticking `include_jph` (tick box shown on JPH series too).
+- Import from Outlook (Build 31): New meeting dialog "Import from Outlook (.ics)" + "Paste attendees" (`web/outlook-import.js`, no library:
+  `parseIcs` reads SUMMARY / DTSTART (Z, the file's own VTIMEZONE with STANDARD/DAYLIGHT rules, else Windows→IANA map) / LOCATION
+  (or the room resource) / DESCRIPTION (Teams join block cut) / ORGANIZER / ATTENDEE; `parseAddresses` reads an Outlook To/Cc line;
+  `matchPeople` = e-mail, then name in any word order). Preview with ticks: project accounts → attendance, others → meeting_guests
+  ("account, not in this project" shown). Organizer becomes chair when a member. Imported details are not overwritten by the series.

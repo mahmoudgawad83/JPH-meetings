@@ -897,3 +897,9 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .sync-row { padding: var(--s2) 0; border-bottom: 1px solid var(--border); margin: 0; align-items: flex-start; }
 .sync-row s { color: var(--text-2, #64748b); }
 .badge.sync-new { background: #DBEAFE; color: #1E40AF; }
+
+/* Import from Outlook (new meeting dialog) */
+.import-box { border: 1px dashed var(--line, #cfd7e3); border-radius: 10px; padding: 10px 12px; background: #f8fafd; }
+.imp-people .badge { font-size: 11px; padding: 1px 6px; margin-inline-start: 4px; }
+.badge.imp-acc { background: #e6f0fc; color: #1d5fae; }
+.badge.imp-guest { background: #fff3e8; color: #9a4a12; }

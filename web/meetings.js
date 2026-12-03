@@ -12,6 +12,7 @@ import { exportMinutes } from './exports.js';
 import { kpiGrids, loadKpis, expandKpisForBlocs } from './kpis.js';
 import { live } from './core.js';
 import { meetingIcs, meetingsIcs, seriesIcs } from './ics.js';
+import { parseIcs, parseAddresses, matchPeople } from './outlook-import.js';
 import { syncActionsDialog } from './minutes-sync.js';
 
 const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
@@ -260,6 +261,15 @@ async function newMeetingDialog(projectId) {
   let members = await projectMembers(pid);
   if (!members.some((m) => m.id === state.profile.id)) members = [{ id: state.profile.id, full_name: state.profile.full_name }, ...members];
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('newMeeting'))}
+    <div class="import-box">
+      <div class="row wrap" style="gap:8px"><input type="file" id="icsInput" accept=".ics,text/calendar" hidden>
+        <button class="btn sm" type="button" id="icsBtn">${icon('calendar')}${esc(t('importOutlook'))}</button>
+        <button class="btn ghost sm" type="button" id="pasteBtn">${icon('users')}${esc(t('pasteAttendees'))}</button></div>
+      <p class="small muted" style="margin:6px 0 0">${esc(t('importOutlookHint'))}</p>
+      <div id="pasteBox" hidden class="stack-sm" style="margin-top:8px"><textarea class="input" id="pasteTxt" rows="3" placeholder="${esc(t('pasteAttendeesPh'))}"></textarea>
+        <div><button class="btn sm" type="button" id="pasteUse">${esc(t('pasteUse'))}</button></div></div>
+      <div id="impPeople"></div>
+    </div>
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(projectLabel(p))}</option>`).join('')}</select></label>
       <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id">${seriesOpts()}</select><span class="hint">${esc(t('seriesHint'))}</span></label>
@@ -278,11 +288,53 @@ async function newMeetingDialog(projectId) {
     const applySeries = () => {
       const s = allSeries.find((x) => x.id === Number(el.series_id.value));
       if (s) {
-        el.title.value = s.name; el.location.value = s.default_location || el.location.value; el.objective.value = s.default_objective || '';
-        el.starts_at.value = `${el.starts_at.value.slice(0, 10)}T${s.default_time || '08:30'}`;
+        if (!imported) { // details read from Outlook stay as imported
+          el.title.value = s.name; el.location.value = s.default_location || el.location.value; el.objective.value = s.default_objective || '';
+          el.starts_at.value = `${el.starts_at.value.slice(0, 10)}T${s.default_time || '08:30'}`;
+        }
         d.querySelector('#tplInfo').textContent = t('tplInfo', { n: (s.agenda_template || []).length, a: (s.default_attendees || []).length + (s.default_guests || []).length });
         if (s.bloc_ids?.length) d.querySelector('#blocBox').innerHTML = blocBox(pid, s.bloc_ids);
       } else d.querySelector('#tplInfo').textContent = '';
+    };
+    // ── Import from Outlook (.ics) / pasted address line: fills the details and proposes the people ──
+    let imported = false, impList = [], impRows = [];
+    const localDT = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}T${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`;
+    const drawPeople = () => {
+      const box = d.querySelector('#impPeople');
+      if (!impList.length) { box.innerHTML = ''; impRows = []; return; }
+      const memberIds = new Set(members.map((x) => x.id));
+      impRows = matchPeople(impList, Object.values(state.people)).map((x) => ({ ...x, member: Boolean(x.user && memberIds.has(x.user.id)) }));
+      const nAcc = impRows.filter((x) => x.member).length;
+      box.innerHTML = `<p class="small" style="margin:10px 0 6px"><strong>${esc(t('impPeopleTitle', { n: impRows.length }))}</strong> <span class="muted">${esc(t('impPeopleSummary', { a: nAcc, g: impRows.length - nAcc }))}</span></p>
+        <div class="check-grid picker imp-people">${impRows.map((x, i) => `<label class="check small"><input type="checkbox" name="imp" value="${i}" checked><span>${esc(x.member ? (x.user.full_name || x.user.username) : (x.name || x.email))}
+          <span class="badge ${x.member ? 'imp-acc' : 'imp-guest'}">${esc(t(x.member ? 'impAccount' : 'impGuest'))}</span>${!x.member && x.user ? ` <span class="muted">${esc(t('impNotMember'))}</span>` : ''}${!x.member && x.email ? `<br><span class="muted">${esc(x.email)}</span>` : ''}</span></label>`).join('')}</div>`;
+    };
+    const applyIcs = (ev) => {
+      imported = true;
+      if (ev.title) el.title.value = ev.title;
+      if (ev.start && !Number.isNaN(ev.start.getTime())) el.starts_at.value = localDT(ev.start);
+      if (ev.location) el.location.value = ev.location;
+      if (ev.description) el.objective.value = ev.description;
+      impList = [...(ev.organizer ? [ev.organizer] : []), ...ev.people];
+      drawPeople();
+      const org = ev.organizer && matchPeople([ev.organizer], Object.values(state.people))[0]?.user;
+      if (org && members.some((x) => x.id === org.id)) el.chair_id.value = org.id;
+      const mins = ev.start && ev.end ? Math.round((ev.end - ev.start) / 60000) : 0;
+      toast(t('importedOutlook', { n: impList.length }) + (mins > 0 ? ` · ${mins} min` : ''));
+    };
+    d.querySelector('#icsBtn').onclick = () => d.querySelector('#icsInput').click();
+    d.querySelector('#icsInput').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const ev = parseIcs(await file.text());
+      if (!ev) return toast(t('importOutlookBad'), true);
+      applyIcs(ev);
+    };
+    d.querySelector('#pasteBtn').onclick = () => { const b = d.querySelector('#pasteBox'); b.hidden = !b.hidden; if (!b.hidden) d.querySelector('#pasteTxt').focus(); };
+    d.querySelector('#pasteUse').onclick = () => {
+      const add = parseAddresses(d.querySelector('#pasteTxt').value);
+      if (!add.length) return;
+      impList = [...impList, ...add]; drawPeople(); d.querySelector('#pasteBox').hidden = true; d.querySelector('#pasteTxt').value = '';
     };
     el.series_id.onchange = applySeries;
     el.project_id.onchange = async () => {
@@ -292,7 +344,7 @@ async function newMeetingDialog(projectId) {
       if (!members.some((m) => m.id === state.profile.id)) members = [{ id: state.profile.id, full_name: state.profile.full_name }, ...members];
       el.chair_id.innerHTML = chairOpts(members);
       const first = allSeries.find((x) => x.project_id === pid); if (first) el.series_id.value = String(first.id);
-      applySeries();
+      applySeries(); drawPeople();
     };
     if (allSeries.some((s) => s.project_id === pid)) { el.series_id.value = String(allSeries.find((s) => s.project_id === pid).id); applySeries(); }
     f.onsubmit = (e) => {
@@ -306,6 +358,17 @@ async function newMeetingDialog(projectId) {
           project_id: pid, series: s, title: el.title.value.trim(), starts_at: new Date(el.starts_at.value).toISOString(),
           location: el.location.value.trim(), chair_id: el.chair_id.value || state.profile.id, objective: el.objective.value.trim(), bloc_ids: blocIds,
         });
+        // People ticked from the Outlook invitation: accounts of the project are invited, everyone else becomes a guest.
+        const picked = [...f.querySelectorAll('[name=imp]:checked')].map((x) => impRows[Number(x.value)]).filter(Boolean);
+        if (picked.length) {
+          const have = new Set(s?.default_attendees || []);
+          const att = [...new Set(picked.filter((x) => x.member).map((x) => x.user.id))].filter((u) => !have.has(u)).map((u) => ({ meeting_id: m.id, user_id: u, status: 'present' }));
+          if (att.length) await q(sb.from('attendance').insert(att).select('meeting_id'));
+          const known = new Set((s?.default_guests || []).map((g) => (g.email || g.name || '').toLowerCase()));
+          const gs = picked.filter((x) => !x.member).map((x) => ({ meeting_id: m.id, name: x.user?.full_name || x.name || x.email, company: x.user?.company || '', email: x.email || x.user?.email || '', phone: x.user?.phone || '' }))
+            .filter((g) => !known.has((g.email || g.name).toLowerCase()));
+          if (gs.length) await q(sb.from('meeting_guests').insert(gs).select('id'));
+        }
         d.close(); toast(t('meetingCreated')); location.hash = `#/meeting/${m.id}`;
       });
     };
