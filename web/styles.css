@@ -905,3 +905,14 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .badge.imp-guest { background: #fff3e8; color: #9a4a12; }
 
 .check.imp-hit { background: #e6f0fc; border-radius: 6px; }
+
+/* Build 32: tick-box drop-downs on the actions filters; category tag */
+.tick-select { position: relative; }
+.ts-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; cursor: pointer; background: var(--surface); }
+.ts-btn .ts-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts-btn svg { width: 16px; height: 16px; flex: none; color: var(--text-2); }
+.ts-menu { inset-inline-start: 0; inset-inline-end: auto; min-width: 100%; width: max-content; max-width: min(360px, 90vw); max-height: 320px; overflow-y: auto; padding: 6px 10px; }
+.ts-menu .check { min-height: 30px; align-items: center; }
+.ts-menu .check:first-child { border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 4px; }
+.cat-tag { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border-radius: 999px; background: #eef4fb; color: #1e4f86; font-weight: 600; }
+.cat-tag svg { width: 12px; height: 12px; }

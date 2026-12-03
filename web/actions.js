@@ -5,21 +5,23 @@ import {
   canManage, isAdmin, activeProjects, managedProjects, projectById, personName, projectMembers,
   fmtDate, fmtDateTime, statusBadge, prioBadge, typeBadge, statusLabel, prioLabel, STATUSES, PRIORITIES, addDays, daysLate, errText,
   levelHtml, globalProject, isGlobal, blocsOf, blocChecks, readBlocs, blocName, seriesFor, seriesName, seriesLabel,
+  categoryName, activeCategories, categoryTag,
 } from './core.js';
 import { exportActions } from './exports.js';
 import { importActionsDialog } from './actions-import.js';
 import { live } from './core.js';
 
 const OPEN = ['open', 'in_progress', 'waiting'];
-const FILTER_KEYS = ['q', 'project', 'series', 'level', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view', 'group'];
-const GROUPS = ['series', 'project', 'owner', 'none'];
+const FILTER_KEYS = ['q', 'project', 'cat', 'series', 'level', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view', 'group'];
+const GROUPS = ['series', 'project', 'category', 'owner', 'none'];
+const PROJ_KEY = 'actProjects'; // remembered project ticks (this device)
 
 // Compact row used on the dashboard and in meeting pages.
 export function actionRow(a, { showProject = true } = {}) {
   return `<button type="button" class="list-card action-card" data-action="${a.id}">
     <span class="grow"><span class="row wrap" style="gap:6px"><span class="ref">${esc(a.ref)}</span>${statusBadge(a)}</span>
       <span class="desc">${esc(a.description)}</span>
-      <span class="small muted">${a.series_name ? `<span class="series-tag">${icon('series')}${esc(a.series_name)}</span> · ` : ''}${levelHtml(a, { showProject }) ? `${levelHtml(a, { showProject })} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
+      <span class="small muted">${categoryTag(a) ? `${categoryTag(a)} · ` : ''}${a.series_name ? `<span class="series-tag">${icon('series')}${esc(a.series_name)}</span> · ` : ''}${levelHtml(a, { showProject }) ? `${levelHtml(a, { showProject })} · ` : ''}${esc(a.owner_name || personName(a.owner_id))} · ${esc(t('due'))} ${esc(fmtDate(a.due_date))}${a.equipment ? ` · ${esc(a.equipment)}` : ''}</span></span>
     ${prioBadge(a.priority)}</button>`;
 }
 // Clicking an action card anywhere opens the dialog.
@@ -43,9 +45,14 @@ function writeFilters(f) {
 }
 function buildQuery(f) {
   let x = sb.from('actions_view').select('*');
-  // A project shows its own actions plus the JPH-level ones (which concern every project).
-  const G = globalProject()?.id;
-  if (f.project) x = x.in('project_id', [Number(f.project), G].filter(Boolean));
+  // Each ticked project (or JPH common) shows its own actions only.
+  if (f.project) x = x.in('project_id', f.project.split(',').map(Number));
+  if (f.cat) {
+    const cs = f.cat.split(','), ids = cs.filter((v) => /^\d+$/.test(v));
+    if (ids.length && cs.includes('none')) x = x.or(`category_id.in.(${ids.join(',')}),category_id.is.null`);
+    else if (ids.length) x = x.in('category_id', ids.map(Number));
+    else x = x.is('category_id', null);
+  }
   if (f.level) {
     const lv = f.level.split(','), ids = lv.filter((v) => /^\d+$/.test(v));
     const jph = lv.includes('jph');
@@ -71,7 +78,8 @@ function buildQuery(f) {
 // Human-readable summary of the active filters (shown on screen and printed in exports).
 export function describeFilters(f) {
   const parts = [];
-  if (f.project) parts.push(`${t('project')}: ${projectById(Number(f.project))?.code || '?'}`);
+  if (f.project) parts.push(`${t('project')}: ${f.project.split(',').map((v) => (isGlobal(Number(v)) ? t('jphCommon') : projectById(Number(v))?.code || '?')).join(', ')}`);
+  if (f.cat) parts.push(`${t('category')}: ${f.cat.split(',').map((v) => (v === 'none' ? t('noCategory') : categoryName(Number(v)) || '?')).join(', ')}`);
   if (f.series) parts.push(`${t('seriesOne')}: ${f.series === 'none' ? t('noSeriesAction') : seriesName(Number(f.series)) || '?'}`);
   if (f.level) parts.push(`${t('level')}: ${f.level.split(',').map((v) => (v === 'jph' ? t('jphLevel') : blocName(Number(v)))).join(', ')}`);
   if (f.owner) parts.push(`${t('owner')}: ${f.owner === 'me' ? personName(state.profile.id) : f.owner === 'none' ? t('unassigned') : personName(f.owner)}`);
@@ -91,6 +99,18 @@ export async function renderActions(params) {
   const canCreate = managedProjects().length > 0;
   const sel = (name, opts, cur) => `<select class="input" name="${name}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const statusSet = new Set((f.status || '').split(',').filter(Boolean));
+  // Projects: JPH common + each project, ticked in a drop-down. Opening Actions plainly (no filters in the link)
+  // shows the remembered choice, JPH common only the first time.
+  const G = globalProject();
+  const projOpts = [...(G ? [[String(G.id), t('jphCommon')]] : []), ...projects.map((p) => [String(p.id), `${p.code} · ${p.name}`])];
+  if (![...params.keys()].length) {
+    let v = null; try { v = localStorage.getItem(PROJ_KEY); } catch { /* private mode */ }
+    if (v === null) v = G ? String(G.id) : 'all';
+    const ok = v === 'all' ? [] : v.split(',').filter((x) => projOpts.some(([id]) => id === x));
+    if (ok.length) f.project = ok.join(',');
+  }
+  const catOpts = [...state.categories.filter((c) => c.active !== false || (f.cat || '').split(',').includes(String(c.id))).map((c) => [String(c.id), c.name]), ...(state.categories.length ? [['none', t('noCategory')]] : [])];
+  const seriesOpts = () => [['', t('all')], ['none', t('noSeriesAction')], ...state.series.filter((x) => !f.project || f.project.split(',').includes(String(x.project_id))).slice().sort((a, b) => seriesLabel(a).localeCompare(seriesLabel(b))).map((x) => [x.id, seriesLabel(x)])];
   const view = ['board', 'due'].includes(f.view) ? f.view : 'list';
   render('actions', `<div class="page-head"><div><h1>${esc(t('actions'))}</h1><p class="muted" id="count">…</p></div>
       <div class="row wrap">
@@ -103,10 +123,11 @@ export async function renderActions(params) {
     <button class="btn phone-only-flex filter-toggle" type="button" id="toggleF" aria-expanded="false" aria-controls="filters">${icon('filter')}${esc(t('filtersOn'))}<span class="badge" id="fCount" hidden></span></button>
     <form class="filters card flat collapsed" id="filters" role="search">
       <label class="field f-search"><span class="lbl">${esc(t('search'))}</span><input class="input" type="search" name="q" value="${esc(f.q || '')}" placeholder="${esc(t('searchActions'))}"></label>
-      ${projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span>${sel('project', [['', t('all')], ...projects.map((p) => [p.id, p.code]), ...(globalProject() ? [[globalProject().id, t('jphLevel')]] : [])], f.project)}</label>` : ''}
-      <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span>${sel('series', [['', t('all')], ['none', t('noSeriesAction')], ...state.series.filter((x) => !f.project || x.project_id === Number(f.project) || isGlobal(x.project_id)).slice().sort((a, b) => seriesLabel(a).localeCompare(seriesLabel(b))).map((x) => [x.id, seriesLabel(x)])], f.series)}</label>
+      ${projOpts.length > 1 ? tickSelect('project', t('projects'), projOpts, f.project) : ''}
+      ${catOpts.length ? tickSelect('cat', t('category'), catOpts, f.cat) : ''}
+      <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span>${sel('series', seriesOpts(), f.series)}</label>
       ${view === 'list' ? `<label class="field"><span class="lbl">${esc(t('groupList'))}</span>${sel('group', GROUPS.map((g) => [g === 'series' ? '' : g, t(`grp_${g}`)]), f.group || '')}</label>` : ''}
-      ${levelChips(f, projects)}
+      <div id="levelBox" style="display:contents">${levelChips(f, projects)}</div>
       <label class="field"><span class="lbl">${esc(t('owner'))}</span>${sel('owner', [['', t('all')], ['me', t('me')], ['none', t('unassigned')], ...owners.map((p) => [p.id, p.full_name || p.username])], f.owner)}</label>
       <label class="field"><span class="lbl">${esc(t('priority'))}</span>${sel('priority', [['', t('all')], ...PRIORITIES.map((p) => [p, prioLabel(p)])], f.priority)}</label>
       <label class="field"><span class="lbl">${esc(t('dueFrom'))}</span><input class="input" type="date" name="due_from" value="${esc(f.due_from || '')}"></label>
@@ -150,21 +171,33 @@ export async function renderActions(params) {
     load();
   }));
   document.querySelectorAll('[name=view]').forEach((r) => (r.onchange = () => { f.view = r.value === 'list' ? undefined : r.value; if (!f.view) delete f.view; writeFilters(f); renderActions(new URLSearchParams(location.hash.split('?')[1] || '')); }));
-  form.querySelectorAll('[data-level]').forEach((b) => (b.onclick = () => {
+  const bindLevels = () => form.querySelectorAll('[data-level]').forEach((b) => (b.onclick = () => {
     const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
     const set = new Set((f.level || '').split(',').filter(Boolean)); on ? set.add(b.dataset.level) : set.delete(b.dataset.level);
     if (set.size) f.level = [...set].join(','); else delete f.level;
     load();
   }));
-  // Changing the project redraws the bloc chips (blocs of that project).
-  form.elements.project?.addEventListener('change', () => { delete f.level; writeFilters(f); renderActions(new URLSearchParams(location.hash.split('?')[1] || '')); });
+  bindLevels();
+  // Ticking projects redraws the bloc chips and the series list (those of the ticked projects), and is remembered.
+  bindTickSelect(form, 'project', (vals) => {
+    if (vals.length) f.project = vals.join(','); else delete f.project;
+    try { localStorage.setItem(PROJ_KEY, f.project || 'all'); } catch { /* private mode */ }
+    delete f.level;
+    document.getElementById('levelBox').innerHTML = levelChips(f, projects); bindLevels();
+    const ss = form.elements.series, keep = f.series;
+    ss.innerHTML = seriesOpts().map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+    if (keep && [...ss.options].some((o) => o.value === keep)) ss.value = keep; else { ss.value = ''; delete f.series; }
+    load();
+  });
+  bindTickSelect(form, 'cat', (vals) => { if (vals.length) f.cat = vals.join(','); else delete f.cat; load(); });
   form.querySelector('[data-overdue]').onclick = (e) => {
     const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on));
     if (on) f.overdue = '1'; else delete f.overdue; load();
   };
-  document.getElementById('clearF').onclick = () => { history.replaceState(null, '', '#/actions'); renderActions(new URLSearchParams()); };
+  // Clearing keeps the project ticks (they are a choice of what to look at, not a filter to forget).
+  document.getElementById('clearF').onclick = () => { const p = new URLSearchParams(f.project ? { project: f.project } : { project: '' }); history.replaceState(null, '', `#/actions?${p}`); renderActions(p); };
   document.getElementById('importActions')?.addEventListener('click', () => importActionsDialog(load));
-  document.getElementById('newAction')?.addEventListener('click', () => actionDialog({ projectId: f.project ? Number(f.project) : undefined, onSaved: load }));
+  document.getElementById('newAction')?.addEventListener('click', () => actionDialog({ projectId: f.project ? Number(f.project.split(',')[0]) : undefined, onSaved: load }));
   const eb = document.getElementById('exportBtn'), em = document.getElementById('exportMenu');
   eb.onclick = (e) => { e.stopPropagation(); em.hidden = !em.hidden; eb.setAttribute('aria-expanded', String(!em.hidden)); if (!em.hidden) document.addEventListener('click', () => { em.hidden = true; eb.setAttribute('aria-expanded', 'false'); }, { once: true }); };
   em.querySelectorAll('[data-fmt]').forEach((b) => (b.onclick = () => {
@@ -176,22 +209,57 @@ export async function renderActions(params) {
   await load();
 }
 
-// Level filter: JPH level + the blocs of the chosen project (or of every project when there are several).
+// Bloc filter: the blocs of the ticked projects (of every project when none is ticked). JPH common has no blocs.
 function levelChips(f, projects) {
   const set = new Set((f.level || '').split(',').filter(Boolean));
-  const pids = f.project ? [Number(f.project)] : projects.map((p) => p.id);
+  const pids = (f.project ? f.project.split(',').map(Number) : projects.map((p) => p.id)).filter((pid) => !isGlobal(pid));
   const blocs = pids.flatMap((pid) => blocsOf(pid).map((b) => ({ ...b, label: pids.length > 1 ? `${projectById(pid)?.code} · ${b.name}` : b.name })));
-  if (blocs.length <= 1 && !globalProject()) return '';
+  if (blocs.length <= 1) return '';
   return `<fieldset class="f-level"><legend>${esc(t('level'))}</legend><div class="chips">
-    ${globalProject() ? `<button type="button" class="chip" data-level="jph" aria-pressed="${set.has('jph')}">${esc(t('jphLevel'))}</button>` : ''}
     ${blocs.map((b) => `<button type="button" class="chip" data-level="${b.id}" aria-pressed="${set.has(String(b.id))}">${esc(b.label)}</button>`).join('')}</div></fieldset>`;
+}
+
+// Drop-down with tick boxes ("All" = no filter). Values are strings; onChange gets the ticked ones.
+function tickSummary(opts, set) {
+  const on = opts.filter(([v]) => set.has(v));
+  if (!on.length) return t('all');
+  if (on.length <= 2) return on.map(([, l]) => l.split(' · ')[0]).join(', ');
+  return t('nChosen', { n: on.length });
+}
+function tickSelect(name, label, opts, cur) {
+  const set = new Set((cur || '').split(',').filter(Boolean));
+  return `<div class="field tick-select" data-ts="${name}"><span class="lbl" id="ts-${name}">${esc(label)}</span>
+    <button type="button" class="input ts-btn" aria-haspopup="true" aria-expanded="false" aria-labelledby="ts-${name} ts-${name}-sum"><span class="ts-sum" id="ts-${name}-sum">${esc(tickSummary(opts, set))}</span>${icon('down')}</button>
+    <div class="menu ts-menu" hidden role="group" aria-labelledby="ts-${name}">
+      <label class="check small"><input type="checkbox" data-all ${set.size ? '' : 'checked'}><span>${esc(t('all'))}</span></label>
+      ${opts.map(([v, l]) => `<label class="check small"><input type="checkbox" value="${esc(v)}" ${set.has(v) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}
+    </div></div>`;
+}
+function bindTickSelect(root, name, onChange) {
+  const box = root.querySelector(`[data-ts="${name}"]`); if (!box) return;
+  const btn = box.querySelector('.ts-btn'), menu = box.querySelector('.ts-menu');
+  const all = menu.querySelector('[data-all]'), boxes = [...menu.querySelectorAll('input:not([data-all])')];
+  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  function close() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', outside); }
+  btn.onclick = () => {
+    if (!menu.hidden) return close();
+    menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); setTimeout(() => document.addEventListener('click', outside));
+  };
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); close(); btn.focus(); } });
+  menu.addEventListener('change', (e) => {
+    e.stopPropagation();
+    if (e.target === all) { boxes.forEach((b) => (b.checked = false)); all.checked = true; } else all.checked = !boxes.some((b) => b.checked);
+    const vals = boxes.filter((b) => b.checked).map((b) => b.value);
+    box.querySelector('.ts-sum').textContent = tickSummary(boxes.map((b) => [b.value, b.nextElementSibling.textContent]), new Set(vals));
+    onChange(vals);
+  });
 }
 
 // List grouped into collapsible sections (series by default; project, owner or none).
 function grouped(rows, showProject, by) {
   if (by === 'none') return table(rows, showProject);
-  const keyOf = (a) => (by === 'series' ? a.series_id || 0 : by === 'project' ? a.project_id : a.owner_id || `t:${a.owner_name || ''}`);
-  const nameOf = (a) => (by === 'series' ? a.series_name || t('noSeriesAction') : by === 'project' ? (a.is_global ? t('jphLevel') : `${a.project_code} · ${a.project_name}`) : a.owner_name || t('unassigned'));
+  const keyOf = (a) => (by === 'series' ? a.series_id || 0 : by === 'project' ? a.project_id : by === 'category' ? a.category_id || 0 : a.owner_id || `t:${a.owner_name || ''}`);
+  const nameOf = (a) => (by === 'series' ? a.series_name || t('noSeriesAction') : by === 'project' ? (a.is_global ? t('jphCommon') : `${a.project_code} · ${a.project_name}`) : by === 'category' ? a.category_name || t('noCategory') : a.owner_name || t('unassigned'));
   const groups = new Map();
   for (const a of rows) { const k = keyOf(a); if (!groups.has(k)) groups.set(k, { name: nameOf(a), rows: [] }); groups.get(k).rows.push(a); }
   const list = [...groups.entries()].sort(([ka, a], [kb, b]) => (ka === 0) - (kb === 0) || a.name.localeCompare(b.name));
@@ -205,7 +273,7 @@ function grouped(rows, showProject, by) {
 function table(rows, showProject, hideSeries = false) {
   const tr = (a) => `<tr data-action="${a.id}" tabindex="0">
     <td class="num nowrap"><strong>${esc(a.ref)}</strong></td>
-    <td><span class="desc">${esc(a.description)}</span>${a.equipment || (a.series_name && !hideSeries) ? `<span class="small muted" style="display:block;margin-top:2px">${[a.series_name && !hideSeries ? `${icon('series')}${esc(a.series_name)}` : '', esc(a.equipment || '')].filter(Boolean).join(' · ')}</span>` : ''}</td>
+    <td><span class="desc">${esc(a.description)}</span>${a.equipment || a.category_name || (a.series_name && !hideSeries) ? `<span class="small muted" style="display:block;margin-top:2px">${[categoryTag(a), a.series_name && !hideSeries ? `${icon('series')}${esc(a.series_name)}` : '', esc(a.equipment || '')].filter(Boolean).join(' · ')}</span>` : ''}</td>
     <td class="small">${levelHtml(a, { showProject }) || '—'}</td>
     <td>${esc(a.owner_name || '—')}</td>
     <td class="num nowrap">${esc(fmtDate(a.due_date))}</td>
@@ -248,6 +316,8 @@ export async function actionDialog(opts = {}) {
     + (guests.length ? `<optgroup label="${esc(t('meetingGuests'))}">${guests.map((g) => `<option value="guest:${g.id}" ${cur === `guest:${g.id}` ? 'selected' : ''}>${esc(guestLabel(g))}</option>`).join('')}</optgroup>` : '');
   const opt = (list, cur, lbl) => list.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(lbl(v))}</option>`).join('');
   const pre = opts.prefill || {}; // e.g. a follow-on action from a reviewed one
+  // Active categories, plus the action's own one if it has since been deactivated.
+  const catChoices = state.categories.filter((c) => c.active !== false || c.id === a?.category_id);
   const seriesOpts = (pid, cur) => [['', t('noSeriesAction')], ...seriesFor(pid).map((x) => [x.id, isGlobal(x.project_id) && !isGlobal(pid) ? seriesLabel(x) : x.name]),
     ...(cur && !seriesFor(pid).some((x) => x.id === cur) ? [[cur, seriesName(cur) || '?']] : [])]
     .map(([v, l]) => `<option value="${esc(v)}" ${String(cur || '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
@@ -255,7 +325,10 @@ export async function actionDialog(opts = {}) {
   const details = editable ? `
     ${!a && projects.length > 1 ? `<label class="field"><span class="lbl">${esc(t('project'))}</span><select class="input" name="project_id">${projects.map((p) => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${p.is_global ? esc(t('jphLevelOption')) : `${esc(p.code)} · ${esc(p.name)}`}</option>`).join('')}</select></label>` : ''}
     <div id="blocBox">${isGlobal(projectId) ? `<p class="small muted">${levelHtml({ project_id: projectId })} ${esc(t('jphLevelHint'))}</p>` : blocChecks(projectId, startBlocs)}</div>
-    <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id">${seriesOpts(projectId, a ? a.series_id : opts.seriesId)}</select><span class="hint">${esc(t('actionSeriesHint'))}</span></label>
+    <div class="form-grid${catChoices.length ? ' two' : ''}">
+      <label class="field"><span class="lbl">${esc(t('seriesOne'))}</span><select class="input" name="series_id">${seriesOpts(projectId, a ? a.series_id : opts.seriesId)}</select><span class="hint">${esc(t('actionSeriesHint'))}</span></label>
+      ${catChoices.length ? `<label class="field"><span class="lbl">${esc(t('category'))}</span><select class="input" name="category_id"><option value="">${esc(t('noCategory'))}</option>${catChoices.map((c) => `<option value="${c.id}" ${c.id === (a ? a.category_id : pre.category_id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+    </div>
     <label class="field"><span class="lbl">${esc(t('description'))}</span><textarea class="input" name="description" rows="3">${esc(a?.description || pre.description || '')}</textarea></label>
     <div class="form-grid three">
       <label class="field"><span class="lbl">${esc(t('owner'))}</span><select class="input" name="owner_id">${ownerOpts(projectId, a?.owner_id || (curGuest ? `guest:${curGuest.id}` : '') || pre.owner_id)}</select></label>
@@ -266,7 +339,7 @@ export async function actionDialog(opts = {}) {
     <label class="field"><span class="lbl">${esc(t('equipment'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="equipment" value="${esc(a?.equipment || pre.equipment || '')}" placeholder="${esc(t('equipmentHint'))}"></label>` : `
     <div class="readonly stack-sm">
       <p class="desc-lg">${esc(a.description)}</p>
-      <dl class="facts"><div><dt>${esc(t('level'))}</dt><dd>${levelHtml(a)}</dd></div>${a.series_name ? `<div><dt>${esc(t('seriesOne'))}</dt><dd>${esc(a.series_name)}</dd></div>` : ''}<div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
+      <dl class="facts"><div><dt>${esc(t('level'))}</dt><dd>${levelHtml(a)}</dd></div>${a.category_name ? `<div><dt>${esc(t('category'))}</dt><dd>${esc(a.category_name)}</dd></div>` : ''}${a.series_name ? `<div><dt>${esc(t('seriesOne'))}</dt><dd>${esc(a.series_name)}</dd></div>` : ''}<div><dt>${esc(t('owner'))}</dt><dd>${esc(a.owner_name || '—')}</dd></div><div><dt>${esc(t('due'))}</dt><dd>${esc(fmtDate(a.due_date))}</dd></div>
         <div><dt>${esc(t('priority'))}</dt><dd>${prioBadge(a.priority)}</dd></div>${a.equipment ? `<div><dt>${esc(t('equipment'))}</dt><dd>${esc(a.equipment)}</dd></div>` : ''}
 </dl>
     </div>`;
@@ -326,6 +399,7 @@ export async function actionDialog(opts = {}) {
             owner_text: el.owner_id.value.startsWith('guest:') ? guestLabel(guests.find((g) => `guest:${g.id}` === el.owner_id.value)) : el.owner_text.value.trim(), priority: el.priority.value,
             equipment: el.equipment.value.trim(), bloc_ids: isGlobal(projectId) ? [] : blocIds, series_id: el.series_id.value ? Number(el.series_id.value) : null,
           };
+          if (el.category_id) row.category_id = el.category_id.value ? Number(el.category_id.value) : null;
           if (!a) {
             Object.assign(row, { project_id: projectId, due_date: el.due_date.value || null, meeting_id: opts.meetingId || null, agenda_item_id: opts.agendaItemId || null });
             saved = await q(sb.from('actions').insert(row).select('id, ref').single());
@@ -427,7 +501,7 @@ function boardCard(a, showProject) {
   return `<article class="kb-card${late ? ' is-late' : ''}" data-action="${a.id}" ${mine && a.status !== 'cancelled' ? 'draggable="true"' : ''} tabindex="0" aria-label="${esc(`${a.ref} ${a.description}`)}">
     <div class="kb-top"><span class="ref">${esc(a.ref)}</span>${prioBadge(a.priority)}</div>
     <p class="kb-desc">${esc(a.description)}</p>
-    ${a.equipment || a.series_name ? `<p class="kb-eq small muted">${[a.series_name ? `${icon('series')}${esc(a.series_name)}` : '', esc(a.equipment || '')].filter(Boolean).join(' · ')}</p>` : ''}
+    ${a.equipment || a.series_name || a.category_name ? `<p class="kb-eq small muted">${[categoryTag(a), a.series_name ? `${icon('series')}${esc(a.series_name)}` : '', esc(a.equipment || '')].filter(Boolean).join(' · ')}</p>` : ''}
     <div class="kb-foot small"><span class="kb-owner">${esc(a.owner_name || t('unassigned'))}</span>
       <span class="kb-due${late ? ' late' : ''}">${late ? `${icon('late')}${esc(t('lateBy', { n: daysLate(a.due_date) }))}` : a.due_date ? `${icon('soon')}${esc(fmtDate(a.due_date))}` : ''}</span></div>
     <span class="kb-proj small muted">${levelHtml(a, { showProject })}</span>

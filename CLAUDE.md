@@ -200,3 +200,12 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   ("account, not in this project" shown). Organizer becomes chair when a member. Imported details are not overwritten by the series.
   Same import in "Add / remove people" (`inviteDialog`, meeting page and meeting mode): project accounts are ticked (highlighted
   `.imp-hit`), others proposed as guests (skips guests already on the meeting by e-mail / name), saved with the dialog.
+- Actions filters (Build 32): Projects = tick-box drop-down (`tickSelect` / `bindTickSelect` in actions.js; `f.project` comma list,
+  "JPH (common)" = global project). Each tick shows only that level's own actions (no automatic JPH-level ones). Opening Actions with
+  no URL params uses the remembered ticks (`localStorage actProjects`, 'all' = none), JPH common only the first time; Clear filters keeps them.
+  Bloc chips = blocs of the ticked projects (no JPH chip). Dashboard "My actions" = all my open actions in any project / level (never
+  filtered); figure tiles count the chosen level's own actions only.
+- Action categories (Build 32): `action_categories` (name, position, active; admin writes, everyone reads), `actions.category_id`,
+  `actions_view.category_name`. Admin › Categories (add, rename, reorder, deactivate, delete if unused, suggested set). Category select in
+  the action dialog, tag on rows / cards, "Category" tick-box filter (`f.cat`, ids + `none`), Group by category, Category column in exports
+  when any exported action has one. `state.categories`, `categoryTag` / `categoryName` / `activeCategories` in core.js.

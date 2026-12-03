@@ -9,7 +9,7 @@ export const $app = document.getElementById('app');
 
 export const state = {
   session: null, profile: null, settings: null,
-  projects: [], memberships: [], people: {}, blocs: [], groups: [], groupMembers: [], series: [],
+  projects: [], memberships: [], people: {}, blocs: [], groups: [], groupMembers: [], series: [], categories: [],
   projectFilter: null,
 };
 
@@ -62,6 +62,7 @@ const ICONS = {
   comment: '<path class="tone" d="M4 5h16v11H9l-5 4z"/><path d="M4 5h16v11H9l-5 4z"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   chart: '<rect class="tone" x="3" y="3" width="18" height="18" rx="4"/><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 16v-3.5M12 16V8M16 16v-5.5"/>',
+  tag: '<path class="tone" d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><path d="M3 12V4.5A1.5 1.5 0 0 1 4.5 3H12l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   mail: '<rect class="tone" x="3" y="5" width="18" height="14" rx="3"/><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7.5 8 5.5 8-5.5"/>',
 };
 export const icon = (n) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -168,6 +169,10 @@ export const globalProject = () => state.projects.find((p) => p.is_global) || nu
 export const isGlobal = (projectId) => Boolean(projectById(projectId)?.is_global);
 // Blocs of a project (active, in order); names for a list of ids.
 export const blocsOf = (projectId, all = false) => state.blocs.filter((b) => b.project_id === projectId && (all || b.active)).sort((a, b) => a.position - b.position || a.id - b.id);
+// Action categories (Build 32): administrators manage the list; inactive ones stay on the actions that use them.
+export const categoryName = (id) => state.categories.find((c) => c.id === id)?.name || '';
+export const activeCategories = () => state.categories.filter((c) => c.active !== false);
+export const categoryTag = (a) => (a.category_name || categoryName(a.category_id) ? `<span class="cat-tag">${icon('tag')}${esc(a.category_name || categoryName(a.category_id))}</span>` : '');
 export const blocName = (id) => state.blocs.find((b) => b.id === id)?.name || '?';
 export const blocNames = (ids = []) => (ids || []).map(blocName).join(', ');
 // Where an action belongs: "JPH" badge, or "CODE · Bloc 7, Bloc 8".

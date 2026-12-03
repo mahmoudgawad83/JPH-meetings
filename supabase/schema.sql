@@ -1848,6 +1848,44 @@ language sql stable security definer set search_path = public as $$
     or (p_series is null and (select is_global from projects where id = p_project) and exists (select 1 from public.my_series_ids()));
 $$;
 
+-- Build 32: action categories (Maintenance, Safety, …), managed by administrators; each action may have one.
+create table if not exists public.action_categories (
+  id serial primary key,
+  name text not null unique check (length(trim(name)) between 1 and 60),
+  position int not null default 0,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+alter table public.action_categories enable row level security;
+drop policy if exists categories_read on public.action_categories;
+drop policy if exists categories_admin on public.action_categories;
+create policy categories_read on public.action_categories for select to authenticated using (true);
+create policy categories_admin on public.action_categories for all to authenticated using (public.is_admin()) with check (public.is_admin());
+grant select, insert, update, delete on public.action_categories to authenticated;
+grant usage, select on sequence public.action_categories_id_seq to authenticated;
+grant all on public.action_categories to service_role;
+alter table public.actions add column if not exists category_id int references public.action_categories(id) on delete set null;
+create index if not exists actions_category_idx on public.actions(category_id);
+
+drop view if exists public.actions_view;
+create view public.actions_view with (security_invoker = true) as
+  select a.*,
+    p.code as project_code, p.name as project_name, p.is_global,
+    (select string_agg(b.name, ', ' order by b.position, b.id) from public.blocs b where b.id = any(a.bloc_ids)) as bloc_names,
+    coalesce(o.full_name, nullif(a.owner_text, '')) as owner_name,
+    m.title as meeting_title, m.starts_at as meeting_date,
+    s.name as series_name,
+    c.name as category_name,
+    (a.status in ('open','in_progress','waiting') and a.due_date is not null
+       and a.due_date < (now() at time zone (select timezone from settings where id = 1))::date) as overdue
+  from public.actions a
+  join public.projects p on p.id = a.project_id
+  left join public.profiles o on o.id = a.owner_id
+  left join public.meetings m on m.id = a.meeting_id
+  left join public.meeting_series s on s.id = a.series_id
+  left join public.action_categories c on c.id = a.category_id;
+grant select on public.actions_view to authenticated, service_role;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

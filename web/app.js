@@ -16,7 +16,7 @@ const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
 async function loadContext() {
   const uid = state.session.user.id;
-  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes, groupsRes, gmRes, seriesRes] = await Promise.all([
+  const [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes, groupsRes, gmRes, seriesRes, catRes] = await Promise.all([
     sb.from('profiles').select('*').eq('id', uid).single(),
     sb.from('settings').select('*').eq('id', 1).single(),
     sb.from('projects').select('*').order('code'),
@@ -25,7 +25,8 @@ async function loadContext() {
     sb.from('blocs').select('*').order('position').order('id'),
     sb.from('user_groups').select('*').order('position').order('name'),
     sb.from('user_group_members').select('*'),
-    sb.from('meeting_series').select('id, name, project_id, active').order('name'),
+    sb.from('meeting_series').select('id, name, project_id, active, include_jph').order('name'),
+    sb.from('action_categories').select('*').order('position').order('name'),
   ]);
   const firstErr = [profileRes, settingsRes, projectsRes, memRes, peopleRes, blocsRes].find((r) => r.error)?.error;
   if (firstErr) throw new Error(firstErr.message);
@@ -40,6 +41,7 @@ async function loadContext() {
   state.groups = groupsRes.error ? [] : groupsRes.data || []; // before the Build 18 SQL is run: no groups
   state.groupMembers = gmRes.error ? [] : gmRes.data || [];
   state.series = seriesRes.error ? [] : seriesRes.data || [];
+  state.categories = catRes.error ? [] : catRes.data || []; // before the Build 32 SQL is run: no categories
   if (state.profile.language && state.profile.language !== getLang()) setLang(state.profile.language);
   applyLook(); // organisation default unless this device has its own choice
 }
@@ -234,8 +236,8 @@ async function renderDashboard() {
   const ps = document.getElementById('projSel');
   if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
 
-  // With a project chosen, its actions plus the JPH-level ones (they concern every project).
-  const scope = sel ? [sel, globalProject()?.id].filter(Boolean) : null;
+  // With a project (or JPH common) chosen, the figures count that level's own actions only.
+  const scope = sel ? [sel] : null;
   const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (scope) x = x.in('project_id', scope); return x; };
   const openSt = ['open', 'in_progress', 'waiting'];
   const queries = {
@@ -251,8 +253,8 @@ async function renderDashboard() {
     if (el) el.textContent = error ? '—' : (count ?? 0).toLocaleString(locale());
     if (error) console.warn(error);
   }));
-  let mine = sb.from('actions_view').select('*').eq('owner_id', p.id).in('status', openSt).order('due_date', { ascending: true, nullsFirst: false }).limit(6);
-  if (scope) mine = mine.in('project_id', scope);
+  // My actions: everything I own, in any project or level (never filtered).
+  const mine = sb.from('actions_view').select('*').eq('owner_id', p.id).in('status', openSt).order('due_date', { ascending: true, nullsFirst: false }).limit(6);
   let next = sb.from('meetings').select('*').neq('status', 'closed').gte('starts_at', new Date(Date.now() - 12 * 3600e3).toISOString()).order('starts_at').limit(5);
   if (sel) next = next.eq('project_id', sel);
   const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
@@ -324,13 +326,13 @@ function renderMe() {
 
 // ───────── Admin ─────────
 async function renderAdmin(tab) {
-  const tabs = [['projects', 'layers'], ['users', 'users'], ['settings', 'sliders'], ['emails', 'mail']];
+  const tabs = [['projects', 'layers'], ['users', 'users'], ['categories', 'tag'], ['settings', 'sliders'], ['emails', 'mail']];
   if (!tabs.some(([k]) => k === tab)) tab = 'projects';
   render('admin', `<div class="page-head"><h1>${esc(t('admin'))}</h1></div>
     <nav class="tabs">${tabs.map(([k, ic]) => `<a href="#/admin/${k}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(t(k))}</a>`).join('')}</nav>
     <section id="pane"><p class="muted">…</p></section>`);
   const pane = document.getElementById('pane');
-  await ({ projects: adminProjects, users: adminUsers, settings: adminSettings, emails: adminEmails })[tab](pane);
+  await ({ projects: adminProjects, users: adminUsers, categories: adminCategories, settings: adminSettings, emails: adminEmails })[tab](pane);
 }
 
 async function refreshProjects() {
@@ -666,6 +668,70 @@ function userDialog(u, roles, pane) {
 }
 
 // Admin › E-mails: what the e-mail job sent, and the minutes requests with their status.
+// ───────── Admin › Categories (Build 32): the list every action chooses from ─────────
+const SUGGESTED_CATEGORIES = ['Safety', 'Maintenance', 'Reliability', 'Quality', 'Planning', 'Operations', 'Environment', 'Training'];
+async function reloadCategories() { state.categories = await q(sb.from('action_categories').select('*').order('position').order('name')); }
+async function adminCategories(pane) {
+  let showInactive = false;
+  try { await reloadCategories(); } catch (e) { pane.innerHTML = `<div class="card empty">${esc(t('runSqlFirst'))}</div>`; return; }
+  const counts = {};
+  const used = await sb.from('actions').select('category_id').not('category_id', 'is', null);
+  (used.data || []).forEach((r) => { counts[r.category_id] = (counts[r.category_id] || 0) + 1; });
+  const draw = () => {
+    const list = state.categories.filter((c) => showInactive || c.active !== false);
+    const inactive = state.categories.filter((c) => c.active === false).length;
+    pane.innerHTML = `<div class="card stack">
+      <div class="row wrap"><div class="grow"><h2 class="section-title" style="margin:0">${esc(t('categories'))}</h2><p class="small muted" style="margin:4px 0 0">${esc(t('categoriesHelp'))}</p></div>
+        ${inactive ? `<label class="check small"><input type="checkbox" id="catInactive" ${showInactive ? 'checked' : ''}><span>${esc(t('showInactive', { n: inactive }))}</span></label>` : ''}</div>
+      <div class="stack-sm" id="catRows">${list.length ? list.map((c, i) => `<div class="row grp-row${c.active === false ? ' muted' : ''}">
+          <label class="field grow"><span class="sr">${esc(t('name'))}</span><input class="input" value="${esc(c.name)}" data-cname="${c.id}" maxlength="60"></label>
+          <span class="small muted nowrap">${esc(t('nActions', { n: counts[c.id] || 0 }))}</span>
+          ${c.active === false ? `<span class="badge">${esc(t('inactive'))}</span>` : ''}
+          <button class="btn ghost icon-btn sm" type="button" data-cup="${c.id}" aria-label="${esc(t('moveUp'))}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
+          <button class="btn ghost sm" type="button" data-cact="${c.id}">${esc(c.active === false ? t('activate') : t('deactivate'))}</button>
+          ${counts[c.id] ? '' : `<button class="btn ghost icon-btn sm" type="button" data-cdel="${c.id}" aria-label="${esc(t('delete'))} ${esc(c.name)}">${icon('trash')}</button>`}</div>`).join('')
+        : `<p class="muted small">${esc(t('noCategoriesYet'))}</p>`}</div>
+      <form class="row" id="catAdd" novalidate><label class="field grow"><span class="sr">${esc(t('newCategory'))}</span><input class="input" name="newc" maxlength="60" placeholder="${esc(t('newCategoryPh'))}"></label><button class="btn" type="submit">${icon('plus')}${esc(t('add'))}</button></form>
+      ${SUGGESTED_CATEGORIES.some((n) => !state.categories.some((c) => c.name.toLowerCase() === n.toLowerCase())) ? `<div><button class="btn ghost" type="button" id="catSuggest">${icon('plus')}${esc(t('addSuggestedCategories', { g: SUGGESTED_CATEGORIES.filter((n) => !state.categories.some((c) => c.name.toLowerCase() === n.toLowerCase())).join(', ') }))}</button></div>` : ''}
+    </div>`;
+    const save = async (fn) => { try { await fn(); await reloadCategories(); draw(); } catch (e) { toast(errText(e), true); } };
+    pane.querySelector('#catInactive')?.addEventListener('change', (e) => { showInactive = e.target.checked; draw(); });
+    pane.querySelectorAll('[data-cname]').forEach((inp) => (inp.onchange = () => {
+      const v = inp.value.replace(/\s+/g, ' ').trim(); if (!v) return draw();
+      save(async () => { await q(sb.from('action_categories').update({ name: v }).eq('id', inp.dataset.cname).select('id')); toast(t('saved')); });
+    }));
+    pane.querySelectorAll('[data-cup]').forEach((b) => (b.onclick = () => save(async () => {
+      const all = state.categories.slice(), i = all.findIndex((c) => c.id === Number(b.dataset.cup));
+      // Swap with the previous one shown (inactive ones may be hidden in between).
+      const shown = all.filter((c) => showInactive || c.active !== false), k = shown.findIndex((c) => c.id === Number(b.dataset.cup));
+      if (k < 1) return;
+      const j = all.indexOf(shown[k - 1]); [all[j], all[i]] = [all[i], all[j]];
+      await Promise.all(all.map((c, n) => sb.from('action_categories').update({ position: n }).eq('id', c.id)));
+    })));
+    pane.querySelectorAll('[data-cact]').forEach((b) => (b.onclick = () => save(async () => {
+      const c = state.categories.find((x) => x.id === Number(b.dataset.cact));
+      await q(sb.from('action_categories').update({ active: c.active === false }).eq('id', c.id).select('id'));
+    })));
+    pane.querySelectorAll('[data-cdel]').forEach((b) => (b.onclick = async () => {
+      const c = state.categories.find((x) => x.id === Number(b.dataset.cdel));
+      if (!(await confirmDialog(t('confirmDeleteCategory', { g: c.name }), t('delete'), true))) return;
+      save(() => q(sb.from('action_categories').delete().eq('id', c.id).select('id')));
+    }));
+    const form = pane.querySelector('#catAdd');
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const v = form.elements.newc.value.replace(/\s+/g, ' ').trim(); if (!v) return;
+      if (state.categories.some((c) => c.name.toLowerCase() === v.toLowerCase())) return toast(t('categoryExists'), true);
+      busy(form.querySelector('[type=submit]'), () => save(() => q(sb.from('action_categories').insert({ name: v, position: state.categories.length }).select('id'))));
+    };
+    pane.querySelector('#catSuggest')?.addEventListener('click', (e) => busy(e.currentTarget, () => save(async () => {
+      const add = SUGGESTED_CATEGORIES.filter((n) => !state.categories.some((c) => c.name.toLowerCase() === n.toLowerCase()));
+      await q(sb.from('action_categories').insert(add.map((name, k) => ({ name, position: state.categories.length + k }))).select('id'));
+    })));
+  };
+  draw();
+}
+
 async function adminEmails(pane) {
   const [log, reqs, mtgs] = await Promise.all([
     q(sb.from('email_log').select('*').order('sent_at', { ascending: false }).limit(100)),

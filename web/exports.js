@@ -23,11 +23,14 @@ const hex = (h) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), pa
 const isLate = (a) => a.overdue ?? (['open', 'in_progress', 'waiting'].includes(a.status) && a.due_date && a.due_date < today());
 const statusText = (a) => statusLabel(a.status) + (isLate(a) ? ` · ${t('lateBy', { n: daysLate(a.due_date) })}` : '');
 
-function columns() {
+// Category column only when some exported action has one.
+function columns(rows = []) {
+  const withCat = rows.some((a) => a.category_name);
   return [
     { key: 'ref', h: t('ref'), w: 12, v: (a) => a.ref },
     { key: 'project', h: t('level'), w: 18, v: (a) => levelText(a) },
     { key: 'series', h: t('seriesOne'), w: 24, v: (a) => a.series_name || '' },
+    ...(withCat ? [{ key: 'category', h: t('category'), w: 16, v: (a) => a.category_name || '' }] : []),
     { key: 'description', h: t('description'), w: 60, v: (a) => a.description },
     { key: 'equipment', h: t('equipment'), w: 18, v: (a) => a.equipment || '' },
     { key: 'owner', h: t('owner'), w: 20, v: (a) => a.owner_name || '' },
@@ -66,7 +69,7 @@ export async function exportActions(rows, fmt, filters = []) {
 }
 
 function actionsCsv(rows) {
-  const cols = columns();
+  const cols = columns(rows);
   const cell = (v) => { const s = String(v ?? ''); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const lines = [cols.map((c) => cell(c.h)).join(';'), ...rows.map((a) => cols.map((c) => cell(c.v(a))).join(';'))];
   saveBlob(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), `${baseName(t('actionPlan'))}.csv`);
@@ -77,7 +80,7 @@ async function actionsXlsx(rows, title, meta) {
   const wb = new window.ExcelJS.Workbook();
   wb.creator = t('appName'); wb.created = new Date();
   const ws = wb.addWorksheet(t('actions'), { views: [{ state: 'frozen', ySplit: 5 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
-  const cols = columns();
+  const cols = columns(rows);
   ws.columns = cols.map((c) => ({ key: c.key, width: c.w }));
   ws.mergeCells(1, 1, 1, cols.length);
   Object.assign(ws.getCell(1, 1), { value: title });
@@ -146,8 +149,8 @@ const tableStyles = {
 async function actionsPdf(rows, title, meta) {
   const doc = await newPdf('landscape');
   const y = await pdfHeader(doc, title, meta);
-  const cols = columns().filter((c) => !['created', 'closed', 'raised'].includes(c.key));
-  const PDF_W = { ref: { cellWidth: 20, fontStyle: 'bold' }, project: { cellWidth: 24 }, series: { cellWidth: 30 }, description: { cellWidth: 'auto' }, equipment: { cellWidth: 26 }, owner: { cellWidth: 30 }, due: { cellWidth: 20 }, priority: { cellWidth: 18 }, status: { cellWidth: 28 } };
+  const cols = columns(rows).filter((c) => !['created', 'closed', 'raised'].includes(c.key));
+  const PDF_W = { ref: { cellWidth: 20, fontStyle: 'bold' }, project: { cellWidth: 24 }, series: { cellWidth: 30 }, category: { cellWidth: 24 }, description: { cellWidth: 'auto' }, equipment: { cellWidth: 26 }, owner: { cellWidth: 30 }, due: { cellWidth: 20 }, priority: { cellWidth: 18 }, status: { cellWidth: 28 } };
   doc.autoTable({
     ...tableStyles, startY: y,
     head: [cols.map((c) => c.h)],
@@ -187,8 +190,10 @@ async function saveDocx(D, sections, name) {
 }
 async function actionsDocx(rows, title, meta) {
   const D = await docxLib();
-  const cols = columns().filter((c) => !['created', 'closed', 'project', 'raised'].includes(c.key));
-  const widths = { ref: 9, series: 12, description: 28, equipment: 10, owner: 13, due: 9, priority: 8, status: 11 }; // % of the width, sum 100
+  const cols = columns(rows).filter((c) => !['created', 'closed', 'project', 'raised'].includes(c.key));
+  const widths = cols.some((c) => c.key === 'category') // % of the width, sum 100
+    ? { ref: 9, series: 11, category: 9, description: 24, equipment: 9, owner: 12, due: 9, priority: 7, status: 10 }
+    : { ref: 9, series: 12, description: 28, equipment: 10, owner: 13, due: 9, priority: 8, status: 11 };
   const usable = 16838 - 1440; // A4 landscape width minus margins, in twips
   const table = new D.Table({
     width: { size: usable, type: D.WidthType.DXA }, layout: D.TableLayoutType.FIXED,
