@@ -1886,6 +1886,42 @@ create view public.actions_view with (security_invoker = true) as
   left join public.action_categories c on c.id = a.category_id;
 grant select on public.actions_view to authenticated, service_role;
 
+-- Build 33a: idea box. Anyone (no login) can send an idea from the hub page j-maintenance.com through submit_idea();
+-- only administrators read and manage them (Admin › Ideas). No direct insert: the function checks lengths and a rate limit.
+create table if not exists public.ideas (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+  name text not null default '' check (length(name) <= 80),
+  email text not null default '' check (length(email) <= 120),
+  category text not null default '' check (length(category) <= 40),
+  title text not null check (length(trim(title)) between 3 and 120),
+  details text not null default '' check (length(details) <= 2000),
+  lang text not null default 'en' check (lang in ('en','fr')),
+  status text not null default 'new' check (status in ('new','reviewing','planned','done','declined')),
+  admin_note text not null default '' check (length(admin_note) <= 1000)
+);
+alter table public.ideas enable row level security;
+drop policy if exists ideas_admin on public.ideas;
+create policy ideas_admin on public.ideas for all to authenticated using (public.is_admin()) with check (public.is_admin());
+grant select, update, delete on public.ideas to authenticated;
+grant all on public.ideas to service_role;
+
+create or replace function public.submit_idea(p_title text, p_details text default '', p_category text default '',
+  p_name text default '', p_email text default '', p_lang text default 'en') returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if length(trim(coalesce(p_title, ''))) < 3 then raise exception 'IDEA_TOO_SHORT'; end if;
+  if coalesce(p_email, '') <> '' and p_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'BAD_EMAIL'; end if;
+  -- Spam brake: at most 30 ideas an hour in total.
+  if (select count(*) from ideas where created_at > now() - interval '1 hour') >= 30 then raise exception 'TOO_MANY_IDEAS'; end if;
+  insert into ideas (title, details, category, name, email, lang)
+  values (left(trim(p_title), 120), left(trim(coalesce(p_details, '')), 2000), left(trim(coalesce(p_category, '')), 40),
+          left(trim(coalesce(p_name, '')), 80), left(lower(trim(coalesce(p_email, ''))), 120),
+          case when p_lang = 'fr' then 'fr' else 'en' end);
+end $$;
+revoke all on function public.submit_idea(text, text, text, text, text, text) from public;
+grant execute on function public.submit_idea(text, text, text, text, text, text) to anon, authenticated;
+
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;
 

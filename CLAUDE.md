@@ -209,3 +209,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   `actions_view.category_name`. Admin › Categories (add, rename, reorder, deactivate, delete if unused, suggested set). Category select in
   the action dialog, tag on rows / cards, "Category" tick-box filter (`f.cat`, ids + `none`), Group by category, Category column in exports
   when any exported action has one. `state.categories`, `categoryTag` / `categoryName` / `activeCategories` in core.js.
+- Idea box (Build 33a): `ideas` table (title, details, category, name, email, lang, status new/reviewing/planned/done/declined, admin_note);
+  RLS admin only; anyone (anon) sends via `submit_idea(...)` (security definer, lengths, e-mail check, max 30 per hour in total: `TOO_MANY_IDEAS`).
+  Sent from the hub page j-maintenance.com (repo j-maintenance-home, "Suggest an idea"); reviewed in Admin › Ideas (`adminIdeas` in app.js).

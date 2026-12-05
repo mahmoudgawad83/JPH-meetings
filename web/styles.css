@@ -916,3 +916,6 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .ts-menu .check:first-child { border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 4px; }
 .cat-tag { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border-radius: 999px; background: #eef4fb; color: #1e4f86; font-weight: 600; }
 .cat-tag svg { width: 12px; height: 12px; }
+/* Admin › Ideas */
+.idea-row { border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 16px; background: var(--surface); }
+.idea-details { margin: 6px 0; white-space: pre-wrap; color: var(--text-2); }

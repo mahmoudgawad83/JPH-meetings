@@ -326,13 +326,13 @@ function renderMe() {
 
 // ───────── Admin ─────────
 async function renderAdmin(tab) {
-  const tabs = [['projects', 'layers'], ['users', 'users'], ['categories', 'tag'], ['settings', 'sliders'], ['emails', 'mail']];
+  const tabs = [['projects', 'layers'], ['users', 'users'], ['categories', 'tag'], ['ideas', 'comment'], ['settings', 'sliders'], ['emails', 'mail']];
   if (!tabs.some(([k]) => k === tab)) tab = 'projects';
   render('admin', `<div class="page-head"><h1>${esc(t('admin'))}</h1></div>
     <nav class="tabs">${tabs.map(([k, ic]) => `<a href="#/admin/${k}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(t(k))}</a>`).join('')}</nav>
     <section id="pane"><p class="muted">…</p></section>`);
   const pane = document.getElementById('pane');
-  await ({ projects: adminProjects, users: adminUsers, categories: adminCategories, settings: adminSettings, emails: adminEmails })[tab](pane);
+  await ({ projects: adminProjects, users: adminUsers, categories: adminCategories, ideas: adminIdeas, settings: adminSettings, emails: adminEmails })[tab](pane);
 }
 
 async function refreshProjects() {
@@ -728,6 +728,48 @@ async function adminCategories(pane) {
       const add = SUGGESTED_CATEGORIES.filter((n) => !state.categories.some((c) => c.name.toLowerCase() === n.toLowerCase()));
       await q(sb.from('action_categories').insert(add.map((name, k) => ({ name, position: state.categories.length + k }))).select('id'));
     })));
+  };
+  draw();
+}
+
+// ───────── Admin › Ideas: suggestions sent from the hub page (j-maintenance.com) ─────────
+const IDEA_STATUSES = ['new', 'reviewing', 'planned', 'done', 'declined'];
+async function adminIdeas(pane) {
+  let filter = 'open';
+  let rows;
+  try { rows = await q(sb.from('ideas').select('*').order('created_at', { ascending: false }).limit(500)); }
+  catch (e) { pane.innerHTML = `<div class="card empty">${esc(t('runSqlFirst'))}</div>`; return; }
+  const draw = () => {
+    const list = rows.filter((r) => filter === 'all' || (filter === 'open' ? ['new', 'reviewing', 'planned'].includes(r.status) : r.status === filter));
+    const n = (st) => rows.filter((r) => r.status === st).length;
+    pane.innerHTML = `<div class="card stack">
+      <div class="row wrap"><div class="grow"><h2 class="section-title" style="margin:0">${esc(t('ideas'))}</h2><p class="small muted" style="margin:4px 0 0">${esc(t('ideasHelp'))}</p></div>
+        <label class="field" style="min-width:200px"><span class="sr">${esc(t('status'))}</span><select class="input" id="ideaFilter">
+          ${[['open', t('ideaOpen')], ...IDEA_STATUSES.map((st) => [st, `${t(`idea_${st}`)} (${n(st)})`]), ['all', t('all')]].map(([v, l]) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+        </select></label></div>
+      <div class="stack-sm">${list.length ? list.map((r) => `<article class="idea-row" data-idea="${r.id}">
+          <div class="row wrap" style="gap:8px"><strong class="grow">${esc(r.title)}</strong>${r.category ? `<span class="cat-tag">${icon('tag')}${esc(r.category)}</span>` : ''}<span class="small muted nowrap">${esc(fmtDateTime(r.created_at))}</span></div>
+          ${r.details ? `<p class="idea-details">${esc(r.details)}</p>` : ''}
+          <p class="small muted" style="margin:0">${esc(r.name || t('ideaAnonymous'))}${r.email ? ` · <a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ''} · ${esc(r.lang.toUpperCase())}</p>
+          <div class="row wrap" style="gap:8px;margin-top:8px">
+            <select class="input" data-ist="${r.id}" style="max-width:180px" aria-label="${esc(t('status'))}">${IDEA_STATUSES.map((st) => `<option value="${st}" ${st === r.status ? 'selected' : ''}>${esc(t(`idea_${st}`))}</option>`).join('')}</select>
+            <input class="input grow" data-inote="${r.id}" maxlength="1000" value="${esc(r.admin_note || '')}" placeholder="${esc(t('ideaNotePh'))}" aria-label="${esc(t('ideaNotePh'))}">
+            <button class="btn ghost icon-btn sm" type="button" data-idel="${r.id}" aria-label="${esc(t('delete'))}">${icon('trash')}</button>
+          </div></article>`).join('') : `<p class="muted small">${esc(t('noIdeas'))}</p>`}</div></div>`;
+    pane.querySelector('#ideaFilter').onchange = (e) => { filter = e.target.value; draw(); };
+    const save = async (id, patch) => {
+      const { error } = await sb.from('ideas').update(patch).eq('id', id);
+      if (error) return toast(errText(error), true);
+      Object.assign(rows.find((r) => String(r.id) === String(id)), patch); toast(t('saved'));
+    };
+    pane.querySelectorAll('[data-ist]').forEach((el) => (el.onchange = () => save(el.dataset.ist, { status: el.value }).then(draw)));
+    pane.querySelectorAll('[data-inote]').forEach((el) => (el.onchange = () => save(el.dataset.inote, { admin_note: el.value.trim() })));
+    pane.querySelectorAll('[data-idel]').forEach((b) => (b.onclick = async () => {
+      if (!(await confirmDialog(t('confirmDeleteIdea'), t('delete'), true))) return;
+      const { error } = await sb.from('ideas').delete().eq('id', b.dataset.idel);
+      if (error) return toast(errText(error), true);
+      rows = rows.filter((r) => String(r.id) !== b.dataset.idel); draw();
+    }));
   };
   draw();
 }
