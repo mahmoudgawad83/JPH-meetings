@@ -430,8 +430,9 @@ export function bindShell() {
   $app.querySelectorAll('[data-act=logout]').forEach((b) => (b.onclick = () => sb.auth.signOut()));
 }
 export function render(active, content) {
-  const y = window.scrollY;
+  const y = window.scrollY, fresh = !state.keepScroll && !state.refreshing;
   $app.innerHTML = shell(active, content); bindShell();
+  if (fresh) pageEnter(document.getElementById('main'));
   window.scrollTo(0, state.keepScroll ? y : 0); // a live refresh keeps the reader's place
   state.keepScroll = false;
   markLive();
@@ -453,8 +454,9 @@ function runLive() {
   const a = document.activeElement;
   const busyTyping = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $app.contains(a);
   if (document.querySelector('dialog[open]') || busyTyping) { liveTimer = setTimeout(runLive, 1500); return; }
-  state.keepScroll = true;
-  Promise.resolve(liveFn()).catch((e) => console.warn(e)).finally(() => { state.keepScroll = false; });
+  state.keepScroll = true; state.refreshing = true; // refreshing: entrance motion is not replayed
+  const before = snapshotRows();
+  Promise.resolve(liveFn()).then(() => glowChanged(before)).catch((e) => console.warn(e)).finally(() => { state.keepScroll = false; state.refreshing = false; });
 }
 export function stopLive() {
   clearTimeout(liveTimer); liveFn = null; liveOk = false;
@@ -467,6 +469,66 @@ function markLive() {
   el.hidden = !liveOk;
   el.innerHTML = `<span aria-hidden="true"></span>${esc(t('liveOn'))}`;
   el.title = t('liveHint');
+}
+
+// ───────── Motion (transform / opacity only; everything is skipped with "reduce motion") ─────────
+export const motionOk = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const replay = (el, cls) => { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); el.addEventListener('animationend', () => el.classList.remove(cls), { once: true }); };
+// New page: content fades in and rises a little; overdue badges pulse once while the page is new.
+let enterTimer = null;
+function pageEnter(main) {
+  if (!main || !motionOk()) return;
+  main.classList.add('page-enter');
+  clearTimeout(enterTimer); enterTimer = setTimeout(() => main.classList.remove('page-enter'), 2500);
+}
+// Live refresh: rows whose content changed glow softly, so everyone sees what moved.
+const ROW_SEL = '[data-action],[data-fu],[data-meeting-row]';
+const rowKey = (el) => `${el.dataset.action || ''}|${el.dataset.fu || ''}|${el.dataset.meetingRow || ''}`;
+function snapshotRows() {
+  const m = new Map();
+  $app.querySelectorAll(ROW_SEL).forEach((el) => m.set(rowKey(el), el.textContent.replace(/\s+/g, ' ').trim()));
+  return m;
+}
+function glowChanged(before) {
+  if (!motionOk() || !before.size) return;
+  const rows = [...$app.querySelectorAll(ROW_SEL)];
+  const added = rows.filter((el) => !before.has(rowKey(el)));
+  rows.forEach((el) => {
+    const was = before.get(rowKey(el));
+    // New rows glow too, unless many appeared at once (another view, e.g. the next agenda item).
+    if (was === undefined ? added.length <= 3 : was !== el.textContent.replace(/\s+/g, ' ').trim()) replay(el, 'row-glow');
+  });
+}
+export const glow = (el) => motionOk() && replay(el, 'row-glow');
+// Green tick drawn over an element (follow-up "Done").
+const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+export function tickOn(el) {
+  if (!el || !motionOk()) return;
+  const s = document.createElement('span'); s.className = 'done-tick'; s.innerHTML = TICK;
+  el.appendChild(s); setTimeout(() => s.remove(), 1600);
+}
+// Short centred confirmation (meeting closed). Survives the page change that follows.
+export function doneBurst(text) {
+  if (!motionOk()) return;
+  const d = document.createElement('div'); d.className = 'done-burst'; d.setAttribute('aria-hidden', 'true');
+  d.innerHTML = `<span class="done-tick">${TICK}</span><p>${esc(text)}</p>`;
+  document.body.appendChild(d); setTimeout(() => d.remove(), 1900);
+}
+// Number counting up to its final text (dashboard figures). KPI figures use their own slower count-up (kpis.js).
+export function countTo(el, n, ms = 600) {
+  const txt = Number(n).toLocaleString(locale());
+  if (!el) return;
+  if (!motionOk() || !n || state.refreshing) { el.textContent = txt; return; } // no replay on a live refresh
+  const t0 = performance.now();
+  const step = (now) => { const p = Math.min(1, (now - t0) / ms); el.textContent = Math.round(n * (1 - (1 - p) ** 3)).toLocaleString(locale()); if (p < 1) requestAnimationFrame(step); else el.textContent = txt; };
+  requestAnimationFrame(step);
+}
+// Grey shimmering rows while a list loads.
+export const skeleton = (n = 3, cls = '') => `<div class="skel ${cls}" aria-busy="true" aria-label="${esc(t('loading'))}">${'<span class="sk"></span>'.repeat(n)}</div>`;
+// Timer ring (meeting mode): fraction of the item's time left.
+export function ringSvg(frac) {
+  const C = 2 * Math.PI * 9, f = Math.max(0, Math.min(1, frac));
+  return `<svg class="t-ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" class="tr-bg"/><circle cx="12" cy="12" r="9" class="tr-fg" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - f)).toFixed(2)}"/></svg>`;
 }
 
 // ───────── Dialogs ─────────

@@ -10,7 +10,7 @@ import { importUsersDialog, exportUsers, welcomeDialog } from './users-import.js
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
 import { renderActions, actionRow, bindActionCards } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
-import { LOOKS, live, stopLive, displaySize, setSize, applyLook, lookPicker, myLook, setMyLook } from './core.js';
+import { LOOKS, countTo, skeleton, live, stopLive, displaySize, setSize, applyLook, lookPicker, myLook, setMyLook } from './core.js';
 
 const usernameEmail = (u) => `${u.trim().toLowerCase()}@jph-meetings.local`;
 
@@ -227,8 +227,8 @@ async function renderDashboard() {
   render('dashboard', head + `
     <section class="kpis" aria-label="${esc(t('keyFigures'))}">${tiles.map(([k, ic, lbl, href]) => `<a class="kpi${k === 'late' ? ' late' : ''}" href="${href}"><div class="kpi-top">${icon(ic)}<span>${esc(lbl)}</span></div><div class="kpi-val" id="kpi-${k}">…</div></a>`).join('')}</section>
     <div class="dash-row">
-      <section><div class="sec-head"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress,waiting">${esc(t('seeAll'))}</a></div><div id="myActions" class="panel-list"><p class="muted" style="padding:16px 20px">…</p></div></section>
-      <section><div class="sec-head"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="panel-list"><p class="muted" style="padding:16px 20px">…</p></div></section>
+      <section><div class="sec-head"><h2 class="section-title">${esc(t('myOpen'))}</h2><a class="small" href="#/actions?owner=me&status=open,in_progress,waiting">${esc(t('seeAll'))}</a></div><div id="myActions" class="panel-list">${skeleton(3)}</div></section>
+      <section><div class="sec-head"><h2 class="section-title">${esc(t('upcomingMeetings'))}</h2><a class="small" href="#/meetings">${esc(t('seeAll'))}</a></div><div id="nextMeetings" class="panel-list">${skeleton(3)}</div></section>
     </div>
     <section id="dashSap" class="dash-block" hidden></section>
     <section id="dashKpis" class="dash-block" hidden></section>
@@ -250,7 +250,7 @@ async function renderDashboard() {
   const kpis = Promise.all(Object.entries(queries).map(async ([k, x]) => {
     const { count, error } = await x;
     const el = document.getElementById(`kpi-${k}`);
-    if (el) el.textContent = error ? '—' : (count ?? 0).toLocaleString(locale());
+    if (el) { if (error) el.textContent = '—'; else countTo(el, count ?? 0); }
     if (error) console.warn(error);
   }));
   // My actions: everything I own, in any project or level (never filtered).
@@ -259,7 +259,7 @@ async function renderDashboard() {
   if (sel) next = next.eq('project_id', sel);
   const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
   const ma = document.getElementById('myActions'), nm = document.getElementById('nextMeetings');
-  if (ma) { ma.innerHTML = mineRows.length ? mineRows.map((a) => actionRow(a)).join('') : `<div class="card flat empty small">${icon('done')}<p>${esc(t('noOpenMine'))}</p></div>`; bindActionCards(ma, renderDashboard); }
+  if (ma) { ma.innerHTML = mineRows.length ? mineRows.map((a) => actionRow(a)).join('') : `<div class="card flat empty small${state.refreshing ? "" : " all-done"}">${icon('done')}<p>${esc(t('noOpenMine'))}</p></div>`; bindActionCards(ma, renderDashboard); }
   const hb = document.getElementById('heroBtn'), runnable = nextRows.find((m) => isMeetingOwner(m)) || nextRows.find((m) => m.status === 'in_progress');
   if (hb && runnable) { hb.hidden = false; hb.href = runnable.status === 'in_progress' ? `#/run/${runnable.id}` : `#/meeting/${runnable.id}`; hb.innerHTML = `${icon(runnable.status === 'in_progress' ? 'screen' : 'play')}${esc(runnable.status === 'in_progress' ? t(isMeetingOwner(runnable) ? 'resumeMeeting' : 'followMeeting') : t('openNextMeeting', { t: runnable.title }))}`; }
   if (nm) nm.innerHTML = nextRows.length ? nextRows.map((m) => `<a class="list-card" href="#/meeting/${m.id}">
@@ -330,7 +330,7 @@ async function renderAdmin(tab) {
   if (!tabs.some(([k]) => k === tab)) tab = 'projects';
   render('admin', `<div class="page-head"><h1>${esc(t('admin'))}</h1></div>
     <nav class="tabs">${tabs.map(([k, ic]) => `<a href="#/admin/${k}"${k === tab ? ' aria-current="page"' : ''}>${icon(ic)}${esc(t(k))}</a>`).join('')}</nav>
-    <section id="pane"><p class="muted">…</p></section>`);
+    <section id="pane">${skeleton(4)}</section>`);
   const pane = document.getElementById('pane');
   await ({ projects: adminProjects, users: adminUsers, categories: adminCategories, ideas: adminIdeas, settings: adminSettings, emails: adminEmails })[tab](pane);
 }

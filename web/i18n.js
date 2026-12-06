@@ -289,7 +289,7 @@ Object.assign(T.en, {
   plannedTotal: '{p} min planned', expectedEnd: 'expected end {t}', vsPlan: '+{n} min vs plan',
   plannedActual: '{p} min planned · {a} actual', actualShort: '{t} actual',
   skip: 'Skip to content', signingIn: 'Signing in…', keyFigures: 'Key figures', seeAll: 'See all',
-  upcomingMeetings: 'Upcoming meetings', noUpcoming: 'No upcoming meetings.', noPast: 'No past meetings.', noOpenMine: 'You have no open actions. Well done!',
+  loading: 'Loading…', allDoneCheer: 'All your actions are done!', upcomingMeetings: 'Upcoming meetings', noUpcoming: 'No upcoming meetings.', noPast: 'No past meetings.', noOpenMine: 'You have no open actions. Well done!',
   close: 'Close', confirm: 'Confirm', pleaseConfirm: 'Please confirm', delete: 'Delete', deleted: 'Deleted', done: 'Done',
   all: 'All', me: 'Me', unassigned: 'Unassigned', previous: 'Previous', next: 'Next', exit: 'Exit', preparing: 'Preparing…',
   // statuses & priorities
@@ -530,7 +530,7 @@ Object.assign(T.fr, {
   plannedTotal: '{p} min prévues', expectedEnd: 'fin estimée {t}', vsPlan: '+{n} min sur le plan',
   plannedActual: '{p} min prévues · {a} réel', actualShort: '{t} réel',
   skip: 'Aller au contenu', signingIn: 'Connexion…', keyFigures: 'Chiffres clés', seeAll: 'Tout voir',
-  upcomingMeetings: 'Prochaines réunions', noUpcoming: 'Aucune réunion à venir.', noPast: 'Aucune réunion passée.', noOpenMine: "Vous n'avez aucune action ouverte. Bravo !",
+  loading: 'Chargement…', allDoneCheer: 'Toutes vos actions sont terminées !', upcomingMeetings: 'Prochaines réunions', noUpcoming: 'Aucune réunion à venir.', noPast: 'Aucune réunion passée.', noOpenMine: "Vous n'avez aucune action ouverte. Bravo !",
   close: 'Fermer', confirm: 'Confirmer', pleaseConfirm: 'Confirmation', delete: 'Supprimer', deleted: 'Supprimé', done: 'Terminé',
   all: 'Tous', me: 'Moi', unassigned: 'Non attribuée', previous: 'Précédent', next: 'Suivant', exit: 'Quitter', preparing: 'Préparation…',
   st_open: 'Ouverte', st_in_progress: 'En cours', st_waiting: 'En attente', st_done: 'Réalisée', st_cancelled: 'Annulée', lateBy: 'En retard · {n} j',

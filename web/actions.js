@@ -9,7 +9,7 @@ import {
 } from './core.js';
 import { exportActions } from './exports.js';
 import { importActionsDialog } from './actions-import.js';
-import { live } from './core.js';
+import { live, skeleton, motionOk } from './core.js';
 
 const OPEN = ['open', 'in_progress', 'waiting'];
 const FILTER_KEYS = ['q', 'project', 'cat', 'series', 'level', 'owner', 'status', 'priority', 'overdue', 'due_from', 'due_to', 'closed_from', 'meeting', 'view', 'group'];
@@ -138,7 +138,7 @@ export async function renderActions(params) {
       <div class="f-clear"><button class="btn ghost" type="button" id="clearF">${esc(t('clearFilters'))}</button></div>
     </form>
     <p class="small muted" id="activeF" style="margin:var(--s3) 0"></p>
-    <div id="list"><p class="muted">…</p></div>`);
+    <div id="list">${skeleton(5)}</div>`);
 
   const form = document.getElementById('filters');
   let rows = [];
@@ -538,7 +538,8 @@ function bindBoard(root, rows, view, reload) {
       const { error } = await sb.rpc('update_action_status', { p_action: a.id, p_status: to, p_due: a.due_date, p_comment: comment, p_meeting: null });
       if (error) return toast(errText(error), true);
       toast(t('movedTo', { r: a.ref, s: statusLabel(to) }));
-      reload();
+      await reload();
+      if (motionOk()) document.querySelector(`.kb-card[data-action="${a.id}"]`)?.classList.add('settle');
     });
   });
 }

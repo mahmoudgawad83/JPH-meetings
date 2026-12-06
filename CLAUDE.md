@@ -212,3 +212,9 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Idea box (Build 33a): `ideas` table (title, details, category, name, email, lang, status new/reviewing/planned/done/declined, admin_note);
   RLS admin only; anyone (anon) sends via `submit_idea(...)` (security definer, lengths, e-mail check, max 30 per hour in total: `TOO_MANY_IDEAS`).
   Sent from the hub page j-maintenance.com (repo j-maintenance-home, "Suggest an idea"); reviewed in Admin › Ideas (`adminIdeas` in app.js).
+- Motion (2026-12, all 10 samples approved): helpers in core.js (`motionOk`, `pageEnter` via `render` on a fresh page, live-refresh
+  row glow `snapshotRows` / `glowChanged` on `[data-action]`, `[data-fu]`; `tickOn` follow-up Done, `doneBurst` meeting closed,
+  `countTo` dashboard figures, `skeleton` loading rows, `ringSvg` timekeeper ring updated in place). CSS block "Motion" at the end of
+  styles.css (page fade, dialog scale-in + blurred backdrop, board lift / settle, one overdue pulse on a new page, all-done cheer).
+  KPIs move slower on purpose (count-up 1.1 s, KPI charts 1 s easeOutCubic, tiles 0.6 s staggered, SAP bars grow 1 s); action trend
+  charts stay 450 ms. Nothing replays on a live refresh (`state.refreshing`); everything off with prefers-reduced-motion.

@@ -919,3 +919,64 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 /* Admin › Ideas */
 .idea-row { border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 16px; background: var(--surface); }
 .idea-details { margin: 6px 0; white-space: pre-wrap; color: var(--text-2); }
+
+/* ───────── Motion (2026-12): 150–300 ms, transform / opacity only; KPI motion slower (~0.6–1.1 s).
+   Everything here is switched off by the global prefers-reduced-motion rule above. ───────── */
+@keyframes pageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.page-enter { animation: pageIn .22s ease-out both; }
+.run-main.page-enter { animation-duration: .18s; }
+@keyframes rowGlow { 0% { background-color: #FFF6D6; box-shadow: 0 0 0 3px #FBE3A0; } 100% { box-shadow: 0 0 0 0 rgba(251,227,160,0); } }
+.row-glow { animation: rowGlow 1.6s ease-out; }
+/* Green tick (follow-up Done, meeting closed) */
+.done-tick { position: absolute; inset-inline-end: 18px; top: 14px; width: 44px; height: 44px; border-radius: 50%; background: #12805A; display: grid; place-items: center; pointer-events: none; z-index: 2;
+  animation: tickPop .45s cubic-bezier(.2,1.4,.4,1) both, tickOut .35s ease 1.2s forwards; }
+.done-tick svg { width: 24px; height: 24px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 30; stroke-dashoffset: 30; animation: tickDraw .3s ease .18s forwards; }
+@keyframes tickPop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
+@keyframes tickOut { to { opacity: 0; transform: scale(.9); } }
+@keyframes tickDraw { to { stroke-dashoffset: 0; } }
+.fu-card { position: relative; }
+.fu-card.just-done { animation: fuSettle .4s ease-out; }
+@keyframes fuSettle { 0% { transform: scale(1.015); } 100% { transform: none; } }
+.done-burst { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; z-index: 1000; pointer-events: none; animation: burstOut .4s ease 1.5s forwards; }
+.done-burst .done-tick { position: static; width: 72px; height: 72px; box-shadow: 0 0 0 10px rgba(18,128,90,.12); animation: tickPop .45s cubic-bezier(.2,1.4,.4,1) both; }
+.done-burst .done-tick svg { width: 38px; height: 38px; }
+.done-burst p { margin: 0; background: #fff; border: 1px solid var(--border); border-radius: 999px; padding: 6px 16px; font-weight: 600; box-shadow: var(--shadow); animation: pageIn .3s ease-out .3s both; }
+@keyframes burstOut { to { opacity: 0; } }
+/* Dialogs grow in with a soft blurred backdrop */
+@keyframes dlgIn { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } }
+.dialog[open] { animation: dlgIn .2s cubic-bezier(.2,.9,.3,1); }
+.dialog[open]::backdrop { animation: fadeIn .2s ease-out; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+/* Board: the card lifts when grabbed, the column lights up, the moved card settles */
+.kb-card[draggable="true"]:active { transform: rotate(-1.5deg) scale(1.03); box-shadow: 0 12px 24px rgba(16,24,40,.16); }
+.kb-card.dragging { opacity: .4; transform: none; border-style: dashed; box-shadow: none; }
+.kb-col { transition: background .2s ease, box-shadow .2s ease; }
+.kb-card.settle { animation: kbSettle .35s ease-out; }
+@keyframes kbSettle { 0% { transform: scale(1.04); } 60% { transform: scale(.98); } 100% { transform: none; } }
+/* Loading placeholders */
+.skel { display: grid; gap: 8px; padding: 4px 0; }
+.panel-list .skel { padding: 12px 16px; }
+.skel .sk { display: block; height: 44px; border-radius: var(--r-sm); background: linear-gradient(90deg, #E9EDF4 0%, #F6F8FB 40%, #E9EDF4 80%); background-size: 300% 100%; animation: shimmer 1.2s linear infinite; }
+.skel.thin .sk { height: 18px; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+/* Overdue badge: one pulse when the page opens, never a constant blink */
+.page-enter .badge.late { animation: latePulse 1.2s ease-out .25s 1; }
+@keyframes latePulse { 0% { box-shadow: 0 0 0 0 rgba(194,65,12,.45); } 100% { box-shadow: 0 0 0 10px rgba(194,65,12,0); } }
+/* Timekeeper ring inside the item timer */
+.item-timer .t-ring { width: 26px; height: 26px; transform: rotate(-90deg); flex: none; }
+.t-ring circle { fill: none; stroke-width: 3.2; }
+.t-ring .tr-bg { stroke: rgba(15,23,42,.12); }
+.t-ring .tr-fg { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
+.item-timer.t-warn .tr-fg { stroke: #E59A1B; }
+.item-timer.t-over .t-ring { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: rotate(-90deg) scale(1.15); } }
+/* All done: the empty "My actions" card cheers once */
+.all-done .icon { color: #12805A; animation: tickPop .5s cubic-bezier(.2,1.4,.4,1) .15s both; }
+.all-done p { animation: pageIn .3s ease-out .35s both; }
+/* KPIs: same motion, slower (user's choice) */
+.kpi-card, .kpi-tile { animation-duration: .6s; animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+.kpi-tiles > :nth-child(2), .kpi-grid > :nth-child(2) { animation-delay: .06s; }
+.kpi-tiles > :nth-child(3), .kpi-grid > :nth-child(3) { animation-delay: .12s; }
+.kpi-tiles > :nth-child(n+4), .kpi-grid > :nth-child(n+4) { animation-delay: .18s; }
+.sf-bar i { transform-origin: left center; animation: barGrow 1s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes barGrow { from { transform: scaleX(0); } }

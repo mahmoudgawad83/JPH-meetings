@@ -10,7 +10,7 @@ import { sapPanel } from './sap.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
 import { kpiGrids, loadKpis, expandKpisForBlocs } from './kpis.js';
-import { live } from './core.js';
+import { live, skeleton, tickOn, doneBurst, ringSvg, motionOk } from './core.js';
 import { meetingIcs, meetingsIcs, seriesIcs } from './ics.js';
 import { parseIcs, parseAddresses, matchPeople } from './outlook-import.js';
 import { syncActionsDialog } from './minutes-sync.js';
@@ -61,7 +61,7 @@ export async function renderMeetings(params) {
       <nav class="tabs" style="margin:0;border:0">${['upcoming', 'past', 'calendar'].map((k) => `<a href="#/meetings?tab=${k}${pf ? `&project=${pf}` : ''}"${k === tab ? ' aria-current="page"' : ''}>${k === 'calendar' ? icon('calendar') : ''}${esc(t({ upcoming: 'upcomingTab', past: 'pastTab', calendar: 'calendarTab' }[k]))}</a>`).join('')}</nav>
       ${projects.length > 1 ? `<label class="field" style="min-width:200px"><span class="sr">${esc(t('project'))}</span><select class="input" id="mp"><option value="">${esc(t('allProjects'))}</option>${projects.map((p) => `<option value="${p.id}" ${p.id === pf ? 'selected' : ''}>${esc(projectLabel(p))}</option>`).join('')}</select></label>` : ''}
     </div>
-    <div id="mlist" class="stack-sm"><p class="muted">…</p></div>`);
+    <div id="mlist" class="stack-sm">${skeleton(4)}</div>`);
   document.getElementById('mp')?.addEventListener('change', (e) => { location.hash = `#/meetings?tab=${tab}${e.target.value ? `&project=${e.target.value}` : ''}`; });
   document.getElementById('newMeeting')?.addEventListener('click', () => newMeetingDialog(pf));
   if (tab === 'calendar') return renderCalendar(params, pf);
@@ -982,6 +982,7 @@ export async function renderRun(id) {
           ${canWrite ? '' : '<!--'}<form class="row" id="decForm" novalidate style="margin-top:var(--s2)"><label class="field grow"><span class="sr">${esc(t('newDecision'))}</span><input class="input" name="text" placeholder="${esc(t('newDecisionPh'))}"></label><button class="btn" type="submit">${icon('plus')}${esc(t('add'))}</button></form>${canWrite ? '' : '-->'}</section>
       </div>`;
   }
+  let drawnItem;
   function draw() {
     const it = data.agenda.find((x) => x.id === current) || data.agenda[0];
     const idx = data.agenda.indexOf(it);
@@ -1001,9 +1002,11 @@ export async function renderRun(id) {
         <main id="main" class="run-main">${it ? `<div class="row" style="justify-content:space-between;align-items:flex-start;gap:var(--s4)">
             <h1 class="run-h">${idx + 1}. ${esc(it.title)}</h1>
             <div class="row"><span class="item-timer num" id="itemTimer" role="timer" aria-live="off"></span><button class="btn icon-btn" type="button" id="prevItem" aria-label="${esc(t('previous'))}" ${idx <= 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn icon-btn" type="button" id="nextItem" aria-label="${esc(t('next'))}" ${idx >= data.agenda.length - 1 ? 'disabled' : ''}>${icon('down')}</button></div></div>
-          ${it.is_followup ? followupCards() + `<div class="fu-extra">${itemContent(it)}</div>` : it.is_kpi ? `<div id="kpiRun"><p class="muted">…</p></div><div class="fu-extra">${itemContent(it)}</div>` : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
+          ${it.is_followup ? followupCards() + `<div class="fu-extra">${itemContent(it)}</div>` : it.is_kpi ? `<div id="kpiRun">${skeleton(3)}</div><div class="fu-extra">${itemContent(it)}</div>` : itemContent(it)}` : `<p class="muted">${esc(t('noAgenda'))}</p>`}</main>
       </div><div class="sr" id="timerSay" aria-live="assertive"></div></div>`;
     lastZone = '';
+    // A new agenda item fades in (a live refresh of the same item does not move).
+    if (it && it.id !== drawnItem) { if (drawnItem !== undefined && motionOk()) document.getElementById('main')?.classList.add('page-enter'); drawnItem = it.id; }
     tick();
     bindRun(it);
   }
@@ -1080,7 +1083,10 @@ export async function renderRun(id) {
         else { zone = 'ok'; txt = t('timeLeft', { t: fmtDur(left) }); }
       }
       el.className = `item-timer num t-${zone}`;
-      el.innerHTML = `${icon(zone === 'over' ? 'late' : 'clock')}<span>${esc(txt)}</span>`;
+      // Planned items show a ring that empties as time runs (updated in place so it moves smoothly).
+      const ring = el.querySelector('.t-ring');
+      if (plan && ring) { ring.querySelector('.tr-fg').setAttribute('stroke-dashoffset', (2 * Math.PI * 9 * (1 - Math.max(0, plan - used) / plan)).toFixed(2)); el.querySelector('span').textContent = txt; }
+      else el.innerHTML = `${plan ? ringSvg((plan - used) / plan) : icon('clock')}<span>${esc(txt)}</span>`;
       if (zone !== lastZone) {
         if (lastZone && (zone === 'warn' || zone === 'over')) document.getElementById('timerSay').textContent = t(zone === 'warn' ? 'sayWarn' : 'sayOver', { item: it.title });
         lastZone = zone;
@@ -1116,6 +1122,7 @@ export async function renderRun(id) {
     if (error) { setSaved(t('notSaved')); return fail(error); }
     focusIdx = Math.min(focusIdx + 1, followup.length - 1);
     await refresh(); setSaved();
+    if (what === 'done') { const card = $app.querySelector(`[data-fu="${a.id}"]`); card?.classList.add('just-done'); tickOn(card); }
   }
   function stillOpenDialog(a) {
     openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(`${a.ref} · ${t('btnStillOpen')}`, esc(a.description))}
@@ -1167,6 +1174,7 @@ export async function renderRun(id) {
     const { error } = await sb.from('meetings').update({ status: 'closed', closed_at: new Date().toISOString(), closed_by: state.profile.id, current_item_id: null, current_item_since: null }).eq('id', id);
     if (error) return fail(error);
     clearInterval(runTimer); document.removeEventListener('keydown', onKey);
+    doneBurst(t('meetingClosed'));
     toast(state.settings?.email_minutes !== false && state.settings?.minutes_review !== false ? `${t('meetingClosed')} · ${t('minutesToReview')}` : t('meetingClosed')); location.hash = `#/meeting/${id}`;
   }
   function onKey(e) {

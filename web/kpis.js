@@ -6,6 +6,7 @@ import {
   sb, state, $app, icon, esc, today, addDays, toast, busy, q, render, openDialog, dialogHead, live,
   canManage, activeProjects, projectById, loadScript, saveBlob, fileStamp, slug, fmtDate, blocsOf, blocName,
   kpiProjectIds, canDefineKpis,
+  skeleton,
 } from './core.js';
 import { renderSapTab } from './sap.js';
 
@@ -182,7 +183,7 @@ export async function kpiGrid(box, opts) {
 
 // Numbers count up briefly when shown (skipped with reduced motion).
 export function countUp(root) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || state.refreshing) return; // no replay on a live refresh
   root.querySelectorAll('[data-count]').forEach((el) => {
     const end = Number(el.dataset.count); const txt = el.textContent;
     if (el.dataset.count === '' || !Number.isFinite(end)) return;
@@ -190,7 +191,7 @@ export function countUp(root) {
     const suffix = txt.replace(/^[\d\s.,  -]+/, '');
     const t0 = performance.now();
     const step = (now) => {
-      const p = Math.min(1, (now - t0) / 600), e = 1 - (1 - p) ** 3;
+      const p = Math.min(1, (now - t0) / 1100), e = 1 - (1 - p) ** 3; // KPIs: slower on purpose
       el.textContent = `${(end * e).toLocaleString(locale(), { minimumFractionDigits: dec, maximumFractionDigits: dec })}${suffix ? suffix : ''}`;
       if (p < 1) requestAnimationFrame(step); else el.textContent = txt;
     };
@@ -206,7 +207,8 @@ export async function chartLib() {
   C.defaults.font.size = 12;
   C.defaults.color = SERIES.text;
   C.defaults.borderColor = SERIES.grid;
-  C.defaults.animation.duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 500;
+  C.defaults.animation.duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1000; // KPI charts: slower, calm motion
+  C.defaults.animation.easing = 'easeOutCubic';
   return C;
 }
 const charts = new Set();
@@ -268,7 +270,7 @@ export async function renderKpis(params) {
       ${blocs.length > 1 ? `<label class="field"><span class="lbl">${esc(t('bloc'))}</span><select class="input" id="kb">${blocs.map((b) => `<option value="${b.id}" ${b.id === blocId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span class="lbl">${esc(t('day'))}</span><input class="input" type="date" id="kd" value="${esc(day)}" max="${today()}"></label>
     </div>
-    <div id="kpiBody"><section id="kpiToday" style="margin-top:var(--s4)"><p class="muted">…</p></section>
+    <div id="kpiBody"><section id="kpiToday" style="margin-top:var(--s4)">${skeleton(3)}</section>
     <h2 class="section-title">${esc(t('kpiTrends'))}</h2>
     <div class="row" style="justify-content:flex-end;margin-bottom:var(--s2)"><button class="btn ghost sm" type="button" id="asTable" aria-pressed="false">${icon('actions')}${esc(t('viewTable'))}</button></div>
     <section id="kpiCharts" class="kpi-charts"></section></div>` : `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`}`);
@@ -390,6 +392,7 @@ export async function dashboardCharts(box, projectIds) {
     box.querySelector('#dashTable').onclick = () => { tableMode = !tableMode; draw(); };
     if (tableMode) return;
     const C = await chartLib();
+    if (C.defaults.animation.duration) C.defaults.animation.duration = 450; // action trends: normal speed (KPI charts are slower)
     const cv = box.querySelectorAll('canvas');
     const barOpts = (stacked, legend) => ({
       indexAxis: 'y', responsive: true, maintainAspectRatio: false,
