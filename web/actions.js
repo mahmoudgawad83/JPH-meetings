@@ -226,7 +226,7 @@ function tickSummary(opts, set) {
   if (on.length <= 2) return on.map(([, l]) => l.split(' · ')[0]).join(', ');
   return t('nChosen', { n: on.length });
 }
-function tickSelect(name, label, opts, cur) {
+export function tickSelect(name, label, opts, cur) {
   const set = new Set((cur || '').split(',').filter(Boolean));
   return `<div class="field tick-select" data-ts="${name}"><span class="lbl" id="ts-${name}">${esc(label)}</span>
     <button type="button" class="input ts-btn" aria-haspopup="true" aria-expanded="false" aria-labelledby="ts-${name} ts-${name}-sum"><span class="ts-sum" id="ts-${name}-sum">${esc(tickSummary(opts, set))}</span>${icon('down')}</button>
@@ -235,7 +235,7 @@ function tickSelect(name, label, opts, cur) {
       ${opts.map(([v, l]) => `<label class="check small"><input type="checkbox" value="${esc(v)}" ${set.has(v) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}
     </div></div>`;
 }
-function bindTickSelect(root, name, onChange) {
+export function bindTickSelect(root, name, onChange) {
   const box = root.querySelector(`[data-ts="${name}"]`); if (!box) return;
   const btn = box.querySelector('.ts-btn'), menu = box.querySelector('.ts-menu');
   const all = menu.querySelector('[data-all]'), boxes = [...menu.querySelectorAll('input:not([data-all])')];

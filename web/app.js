@@ -8,7 +8,7 @@ import {
 import { dashboardSap, sapSetupDialog } from './sap.js';
 import { importUsersDialog, exportUsers, welcomeDialog } from './users-import.js';
 import { renderMeetings, renderSeries, renderMeeting, renderRun } from './meetings.js';
-import { renderActions, actionRow, bindActionCards } from './actions.js';
+import { renderActions, actionRow, bindActionCards, tickSelect, bindTickSelect } from './actions.js';
 import { renderKpis, dashboardKpis, dashboardCharts, kpiSetupDialog, destroyCharts } from './kpis.js';
 import { LOOKS, countTo, skeleton, live, stopLive, displaySize, setSize, applyLook, lookPicker, myLook, setMyLook } from './core.js';
 
@@ -206,17 +206,21 @@ function tempPassword() {
 async function renderDashboard() {
   const projects = activeProjects();
   const G = globalProject();
-  // Filter: a project, or the JPH level (its own actions and meetings; SAP / KPIs of every project).
-  const sel = projects.find((p) => p.id === state.projectFilter) || (G && G.id === state.projectFilter) ? state.projectFilter : null;
-  const jphSel = Boolean(G && sel === G.id);
+  // Filter: tick one or more projects and / or JPH common (none ticked = everything). Remembered on this device.
+  // Every action figure, My open actions, the upcoming meetings and the trend charts follow the ticks.
+  const optIds = [...(G ? [G.id] : []), ...projects.map((x) => x.id)];
+  if (!state.dashProjects) { let v = ''; try { v = localStorage.getItem('dashProjects') || ''; } catch { /* private mode */ } state.dashProjects = v.split(',').map(Number).filter(Boolean); }
+  const scope = state.dashProjects.filter((id) => optIds.includes(id));
+  const sel = scope.length ? scope : null;
+  const projOpts = [...(G ? [[String(G.id), t('jphCommon')]] : []), ...projects.map((x) => [String(x.id), `${x.code} · ${x.name}`])];
   const p = state.profile;
   const head = `<div class="dash-hero"><div><p class="eyebrow">${esc(new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p><h1>${esc(t('hello', { n: (p.full_name || p.username).split(' ')[0] }))}</h1></div>
     <div class="hero-tools">
-      ${projects.length > 1 ? `<label class="field" style="min-width:240px"><span class="sr">${esc(t('project'))}</span><select class="input" id="projSel"><option value="">${esc(t('allProjects'))}</option>${projects.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}${G ? `<option value="${G.id}" ${jphSel ? 'selected' : ''}>${esc(projectLabel(G))}</option>` : ''}</select></label>` : ''}
+      ${projOpts.length > 1 ? `<div class="dash-proj">${tickSelect('dproj', t('projects'), projOpts, scope.join(','))}</div>` : ''}
       <a class="btn primary" id="heroBtn" href="#/meetings" hidden></a>
     </div></div>`;
   if (!projects.length) return render('dashboard', head + `<div class="card empty">${icon('layers')}<p>${esc(t('noProjects'))}</p></div>`);
-  const pq = sel ? `&project=${sel}` : '';
+  const pq = sel ? `&project=${sel.join(',')}` : '';
   const tiles = [
     ['open', 'open', t('openActions'), `#/actions?status=open,in_progress,waiting${pq}`],
     ['late', 'late', t('overdue'), `#/actions?overdue=1${pq}`],
@@ -233,12 +237,15 @@ async function renderDashboard() {
     <section id="dashSap" class="dash-block" hidden></section>
     <section id="dashKpis" class="dash-block" hidden></section>
     <section id="dashCharts" class="dash-block"></section>`);
-  const ps = document.getElementById('projSel');
-  if (ps) ps.onchange = () => { state.projectFilter = ps.value ? Number(ps.value) : null; renderDashboard(); };
+  bindTickSelect($app, 'dproj', (vals) => {
+    state.dashProjects = vals.map(Number);
+    state.projectFilter = vals.length === 1 && !(G && Number(vals[0]) === G.id) ? Number(vals[0]) : null; // the KPIs page opens on it
+    try { localStorage.setItem('dashProjects', vals.join(',')); } catch { /* private mode */ }
+    renderDashboard();
+  });
 
-  // With a project (or JPH common) chosen, the figures count that level's own actions only.
-  const scope = sel ? [sel] : null;
-  const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (scope) x = x.in('project_id', scope); return x; };
+  // With projects (or JPH common) ticked, the figures count those levels' own actions only.
+  const base = () => { let x = sb.from('actions_view').select('id', { count: 'exact', head: true }); if (sel) x = x.in('project_id', sel); return x; };
   const openSt = ['open', 'in_progress', 'waiting'];
   const queries = {
     open: base().in('status', openSt),
@@ -253,10 +260,11 @@ async function renderDashboard() {
     if (el) { if (error) el.textContent = '—'; else countTo(el, count ?? 0); }
     if (error) console.warn(error);
   }));
-  // My actions: everything I own, in any project or level (never filtered).
-  const mine = sb.from('actions_view').select('*').eq('owner_id', p.id).in('status', openSt).order('due_date', { ascending: true, nullsFirst: false }).limit(6);
+  // My actions: what I own in the ticked projects (everything when nothing is ticked).
+  let mine = sb.from('actions_view').select('*').eq('owner_id', p.id).in('status', openSt).order('due_date', { ascending: true, nullsFirst: false }).limit(6);
+  if (sel) mine = mine.in('project_id', sel);
   let next = sb.from('meetings').select('*').neq('status', 'closed').gte('starts_at', new Date(Date.now() - 12 * 3600e3).toISOString()).order('starts_at').limit(5);
-  if (sel) next = next.eq('project_id', sel);
+  if (sel) next = next.in('project_id', sel);
   const [mineRows, nextRows] = await Promise.all([q(mine), q(next)]);
   const ma = document.getElementById('myActions'), nm = document.getElementById('nextMeetings');
   if (ma) { ma.innerHTML = mineRows.length ? mineRows.map((a) => actionRow(a)).join('') : `<div class="card flat empty small${state.refreshing ? "" : " all-done"}">${icon('done')}<p>${esc(t('noOpenMine'))}</p></div>`; bindActionCards(ma, renderDashboard); }
@@ -270,11 +278,13 @@ async function renderDashboard() {
   live(['actions', 'meetings', 'kpi_values', 'project_kpis', 'sap_values', 'sap_kpis'], renderDashboard);
   await kpis;
   if (!canSeeKpis()) { document.getElementById('dashCharts')?.remove(); return; }
-  const kp = kpiProjectIds(), kpiScope = sel && !jphSel ? [sel].filter((id) => kp.includes(id)) : kp; // only the ticked projects
+  const kp = kpiProjectIds(), own = (sel || []).filter((id) => !(G && id === G.id));
+  const kpiScope = own.length ? own.filter((id) => kp.includes(id)) : kp; // ticked projects (JPH common alone = every project I may see)
   await dashboardSap(document.getElementById('dashSap'), kpiScope).catch((e) => console.warn(e));
   await dashboardKpis(document.getElementById('dashKpis'), kpiScope).catch((e) => console.warn(e));
-  // Action charts: the projects plus the JPH level (its own bar, last).
-  await dashboardCharts(document.getElementById('dashCharts'), [...(sel ? [sel] : projects.map((x) => x.id)), ...(globalProject() && sel !== globalProject().id ? [globalProject().id] : [])]).catch((e) => console.warn(e));
+  // Action charts: the ticked levels only (nothing ticked: every project plus the JPH level, its own bar last).
+  const chartIds = sel ? [...sel.filter((id) => !(G && id === G.id)), ...sel.filter((id) => G && id === G.id)] : [...projects.map((x) => x.id), ...(G ? [G.id] : [])];
+  await dashboardCharts(document.getElementById('dashCharts'), chartIds).catch((e) => console.warn(e));
 }
 
 // ───────── My account ─────────

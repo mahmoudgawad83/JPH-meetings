@@ -980,3 +980,5 @@ html[data-look="soft"] .shell:not(.side-collapsed) .side-head .brand-name { font
 .kpi-tiles > :nth-child(n+4), .kpi-grid > :nth-child(n+4) { animation-delay: .18s; }
 .sf-bar i { transform-origin: left center; animation: barGrow 1s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes barGrow { from { transform: scaleX(0); } }
+.dash-proj { min-width: 260px; }
+.dash-proj .lbl { font-size: 13px; }

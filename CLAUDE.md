@@ -203,8 +203,10 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Actions filters (Build 32): Projects = tick-box drop-down (`tickSelect` / `bindTickSelect` in actions.js; `f.project` comma list,
   "JPH (common)" = global project). Each tick shows only that level's own actions (no automatic JPH-level ones). Opening Actions with
   no URL params uses the remembered ticks (`localStorage actProjects`, 'all' = none), JPH common only the first time; Clear filters keeps them.
-  Bloc chips = blocs of the ticked projects (no JPH chip). Dashboard "My actions" = all my open actions in any project / level (never
-  filtered); figure tiles count the chosen level's own actions only.
+  Bloc chips = blocs of the ticked projects (no JPH chip).
+- Dashboard projects (2026-12-08): tick-box picker (`tickSelect('dproj')`, exported from actions.js; `state.dashProjects`, `localStorage
+  dashProjects`, none ticked = everything). Figure tiles, My open actions, upcoming meetings and the trend charts all follow the ticks
+  (each level's own actions; JPH common only when ticked or nothing is). SAP / daily KPIs: the ticked projects (JPH common alone = all).
 - Action categories (Build 32): `action_categories` (name, position, active; admin writes, everyone reads), `actions.category_id`,
   `actions_view.category_name`. Admin › Categories (add, rename, reorder, deactivate, delete if unused, suggested set). Category select in
   the action dialog, tag on rows / cards, "Category" tick-box filter (`f.cat`, ids + `none`), Group by category, Category column in exports
