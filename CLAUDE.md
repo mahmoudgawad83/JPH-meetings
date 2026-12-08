@@ -223,3 +223,9 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
 - Monthly series (Build 34): `meeting_series.recurrence` adds `monthly` + `monthly_rule` ('w1-1' … 'wL-5' = 1st…4th / last weekday,
   1 = Monday; 'd1' … 'd28' / 'dL' = a date / last day). Helpers `MONTHLY_RE`, `monthlyDate`, `nextMonthly`, `monthlyLabel` in core.js.
   Series dialog `#monthBox` (shows the next date), series list label, New meeting date = next meeting day, .ics RRULE FREQ=MONTHLY.
+- People table (2026-12-08): series dialog "People" = one row per person, ticks Attends / Owner (project members) / Can see (anyone;
+  "✓ already" for attendees / owners), one search, "Ticked first / A–Z", group chips with a menu (add as attendees / owners / viewers),
+  counts in the headings, viewer groups below (`peopleTable` / `bindPeopleTable` in core.js; checkbox names att / own / viewer, saved
+  fields unchanged). Meeting Edit dialog uses it for owners. "Import from invitation (.ics)" / "Paste attendees" in the series dialog:
+  project accounts → Attends; accounts of other projects → administrators tick the project(s) + role to add them (`project_members`
+  insert; series' project ticked = they attend; otherwise usual guest); no account → usual guests.

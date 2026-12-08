@@ -10,7 +10,7 @@ import { sapPanel } from './sap.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
 import { kpiGrids, loadKpis, expandKpisForBlocs } from './kpis.js';
-import { live, skeleton, tickOn, doneBurst, ringSvg, motionOk, monthlyLabel, nextMonthly } from './core.js';
+import { live, skeleton, tickOn, doneBurst, ringSvg, motionOk, monthlyLabel, nextMonthly, peopleTable, bindPeopleTable, clearMemberCache } from './core.js';
 import { meetingIcs, meetingsIcs, seriesIcs } from './ics.js';
 import { parseIcs, parseAddresses, matchPeople } from './outlook-import.js';
 import { syncActionsDialog } from './minutes-sync.js';
@@ -446,12 +446,27 @@ async function seriesDialog(s) {
   let members = await projectMembers(pid);
   const tplText = (s?.agenda_template || []).map((i) => `${i.title}${i.duration_min ? ` | ${i.duration_min}` : ''}`).join('\n');
   const extText = (s?.external_recipients || []).map((r) => r.email).join(', ');
-  const picked = (name, def) => (d0() ? [...d0().querySelectorAll(`[name=${name}]:checked`)].map((c) => c.value) : def);
+  const picked = (name, def) => (d0()?.querySelector('#ptSeries') ? [...d0().querySelectorAll(`#ptSeries [name=${name}]:checked`)].map((c) => c.value) : def);
   let dlg = null; const d0 = () => dlg;
-  const attChecks = () => personChecks(members, 'att', picked('att', s?.default_attendees || []));
-  const ownChecks = () => personChecks(members, 'own', picked('own', s?.owner_ids || []));
-  // Visibility list: anyone (any project) and groups; they see this series and the actions it follows up.
+  // People table: one row per person, ticks Attends / Owner (project members) and Can see (anyone, any project).
   const everyone = Object.values(state.people).filter((p) => p.active !== false);
+  const ptCols = () => {
+    const att = picked('att', s?.default_attendees || []), own = picked('own', s?.owner_ids || []);
+    const ids = new Set([...members.map((x) => x.id), ...att, ...own]);
+    return [
+      { key: 'att', label: t('ptAttends'), groupLabel: t('ptAddAtt'), ids, selected: att },
+      { key: 'own', label: t('ptOwner'), groupLabel: t('ptAddOwn'), ids, selected: own },
+      { key: 'viewer', label: t('ptCanSee'), groupLabel: t('ptAddView'), ids: null, selected: picked('viewer', s?.viewer_ids || []), implied: ['att', 'own'] },
+    ];
+  };
+  const ptPeople = () => [...new Map([...everyone, ...members].map((x) => [x.id, x])).values()];
+  let ptCtl = null;
+  const drawPt = (fresh = []) => {
+    const cols = ptCols();
+    d0().querySelector('#ptWrap').innerHTML = peopleTable('ptSeries', ptPeople(), cols);
+    ptCtl = bindPeopleTable(d0(), 'ptSeries', cols);
+    fresh.forEach((id) => d0().querySelector(`[data-pt-row="${id}"]`)?.classList.add('pt-new'));
+  };
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(s ? s.name : t('newSeries'))}
     <div class="form-grid two">
       <label class="field"><span class="lbl">${esc(t('name'))}</span><input class="input" name="name" value="${esc(s?.name || '')}" placeholder="${esc(t('seriesNameHint'))}"></label>
@@ -472,11 +487,18 @@ async function seriesDialog(s) {
     </div>
     <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="default_location" value="${esc(s?.default_location || '')}" placeholder="${esc(t('locationHint'))}"></label>
     <label class="field"><span class="lbl">${esc(t('agendaTemplate'))}</span><textarea class="input" name="tpl" rows="5" placeholder="${esc(t('agendaTemplatePh'))}">${esc(tplText)}</textarea><span class="hint">${esc(t('agendaTemplateHint'))}</span></label>
-    <fieldset><legend>${esc(t('defaultAttendees'))}</legend>${pickerSearch('att')}${groupChips('att')}<div class="check-grid picker" id="attBox">${attChecks()}</div></fieldset>
-    <fieldset><legend>${esc(t('usualOwners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${pickerSearch('own')}${groupChips('own')}<div class="check-grid picker" id="ownBox">${ownChecks()}</div></fieldset>
-    <details class="vis-box" ${(s?.viewer_ids || []).length || (s?.viewer_group_ids || []).length ? 'open' : ''}><summary><b>${esc(t('seriesVisibility'))}</b> <span class="small muted">${esc(t('seriesVisibilityHint'))}</span></summary>
-      ${state.groups.length ? `<div class="chips" style="margin:8px 0">${state.groups.map((g) => `<label class="chip check-chip"><input type="checkbox" name="vgrp" value="${g.id}" ${(s?.viewer_group_ids || []).includes(g.id) ? 'checked' : ''}><span>${icon('users')}${esc(g.name)}</span></label>`).join('')}</div>` : ''}
-      ${pickerSearch('viewer')}<div class="check-grid picker">${personChecks(everyone, 'viewer', s?.viewer_ids || [])}</div></details>
+    <fieldset class="pt-field"><legend>${esc(t('ptPeople'))}</legend><p class="small muted" style="margin:0 0 8px">${esc(t('ptHint'))} ${esc(t('ownersHint'))}</p>
+      <div class="import-box" style="margin-bottom:10px">
+        <div class="row wrap" style="gap:8px"><input type="file" id="icsInput" accept=".ics,text/calendar" hidden>
+          <button class="btn sm" type="button" id="icsBtn">${icon('calendar')}${esc(t('ptImportInvite'))}</button>
+          <button class="btn ghost sm" type="button" id="pasteBtn">${icon('users')}${esc(t('pasteAttendees'))}</button></div>
+        <div id="pasteBox" hidden class="stack-sm" style="margin-top:8px"><textarea class="input" id="pasteTxt" rows="3" placeholder="${esc(t('pasteAttendeesPh'))}"></textarea>
+          <div><button class="btn sm" type="button" id="pasteUse">${esc(t('pasteUse'))}</button></div></div>
+        <div id="impPeople"></div>
+      </div>
+      <div id="ptWrap"></div>
+      ${state.groups.length ? `<div class="pt-vg"><p class="small muted" style="margin:0 0 6px">${esc(t('ptViewerGroups'))}</p><div class="chips">${state.groups.map((g) => `<label class="chip check-chip"><input type="checkbox" name="vgrp" value="${g.id}" ${(s?.viewer_group_ids || []).includes(g.id) ? 'checked' : ''}><span>${icon('users')}${esc(g.name)}</span></label>`).join('')}</div></div>` : ''}
+    </fieldset>
     <label class="field"><span class="lbl">${esc(t('defaultObjective'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="objective" rows="2" style="min-height:64px">${esc(s?.default_objective || '')}</textarea></label>
     <label class="field"><span class="lbl">${esc(t('usualGuests'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="guests" rows="3" placeholder="${esc(t('guestsPh'))}">${esc(guestsToText(s?.default_guests))}</textarea><span class="hint">${esc(t('guestsHint'))}</span></label>
     <label class="field"><span class="lbl">${esc(t('externalRecipients'))} <span class="opt">(${esc(t('optional'))})</span></span><textarea class="input" name="ext" rows="2" style="min-height:64px">${esc(extText)}</textarea><span class="hint">${esc(t('externalHint'))}</span></label>
@@ -495,8 +517,78 @@ async function seriesDialog(s) {
     };
     ['recurrence', 'mkind', 'mweek', 'mdow', 'mday'].forEach((n) => el[n].addEventListener('change', showMonth));
     showMonth();
-    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
-    bindGroupChips(d); bindPickers(d); dlg = d;
+    el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); drawPt(); clearImport(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
+    dlg = d; drawPt();
+    // ── Import from an invitation (.ics) / pasted To-Cc line ──
+    // Project accounts → Attends. Accounts of other projects → administrators choose the project(s) to add them to
+    // (the series' project = they attend); everyone else → usual guests of the series.
+    let impRows = [];
+    const impBox = d.querySelector('#impPeople');
+    const clearImport = () => { impRows = []; impBox.innerHTML = ''; };
+    const showImport = async (list) => {
+      const memberIds = new Set(members.map((x) => x.id));
+      const rows = matchPeople(list, Object.values(state.people)).map((x) => ({ ...x, kind: x.user ? (memberIds.has(x.user.id) ? 'in' : 'acc') : 'none' }));
+      const seen = new Set(impRows.map((x) => (x.user ? `u:${x.user.id}` : `g:${x.email || x.name}`)));
+      impRows = [...impRows, ...rows.filter((x) => !seen.has(x.user ? `u:${x.user.id}` : `g:${x.email || x.name}`))];
+      const accIds = impRows.filter((x) => x.kind === 'acc').map((x) => x.user.id);
+      const mem = accIds.length ? await q(sb.from('project_members').select('project_id, user_id').in('user_id', accIds)) : [];
+      const admin = isAdmin();
+      const projs = activeProjects();
+      const sec = (k) => impRows.map((x, i) => [x, i]).filter(([x]) => x.kind === k);
+      const label = (x) => esc(x.user?.full_name || x.user?.username || x.name || x.email);
+      const mail = (x) => (x.email || x.user?.email ? `<small>${esc(x.email || x.user?.email)}</small>` : '');
+      const head = (k, n) => (n ? `<h4 class="imp-h">${esc(t(k))} <span class="badge">${n}</span></h4>` : '');
+      impBox.innerHTML = `<p class="small" style="margin:10px 0 4px"><strong>${esc(t('impPeopleTitle', { n: impRows.length }))}</strong> <span class="muted">${esc(t('ptImpUntick'))}</span></p>
+        ${head('ptImpIn', sec('in').length)}${sec('in').map(([x, i]) => `<label class="imp-row"><input type="checkbox" data-imp="${i}" checked><span class="who">${label(x)}<small>${esc(t('ptImpToAtt'))}</small></span></label>`).join('')}
+        ${head('ptImpAcc', sec('acc').length)}${sec('acc').length ? `<p class="small muted" style="margin:0 0 6px">${esc(admin ? t('ptImpAccHint', { p: projectById(pid)?.code || '' }) : t('ptImpAccNoAdmin'))}</p>` : ''}
+        ${sec('acc').map(([x, i]) => { const has = new Set(mem.filter((r) => r.user_id === x.user.id).map((r) => r.project_id)); return `<div class="imp-row"><input type="checkbox" data-imp="${i}" checked aria-label="${label(x)}"><span class="who">${label(x)}${mail(x)}</span>
+          ${admin ? `<span class="imp-projs">${projs.map((p) => `<label class="chip check-chip"><input type="checkbox" data-proj="${i}" value="${p.id}" ${has.has(p.id) ? 'checked disabled' : p.id === pid ? 'checked' : ''}><span>${esc(p.code)}${has.has(p.id) ? ` ${icon('check')}` : ''}</span></label>`).join('')}</span>
+          <select class="input sm" data-role="${i}" aria-label="${esc(t('role'))}">${['member', 'planner', 'chair'].map((r) => `<option value="${r}">${esc(t(`role${r[0].toUpperCase()}${r.slice(1)}`))}</option>`).join('')}</select>` : `<small class="muted">${esc(t('ptImpAsGuest'))}</small>`}</div>`; }).join('')}
+        ${head('ptImpNone', sec('none').length)}${sec('none').map(([x, i]) => `<label class="imp-row"><input type="checkbox" data-imp="${i}" checked><span class="who">${label(x)}${mail(x)}</span><small class="muted">${esc(t('ptImpAsGuest'))}</small></label>`).join('')}
+        <div class="row" style="gap:8px;justify-content:flex-end;margin-top:8px"><button class="btn ghost sm" type="button" id="impCancel">${esc(t('cancel'))}</button><button class="btn primary sm" type="button" id="impApply">${esc(t('ptImpApply'))}</button></div>`;
+      impBox.querySelector('#impCancel').onclick = clearImport;
+      impBox.querySelector('#impApply').onclick = (ev) => busy(ev.currentTarget, async () => {
+        const on = (i) => impBox.querySelector(`[data-imp="${i}"]`)?.checked;
+        const attIds = sec('in').filter(([, i]) => on(i)).map(([x]) => x.user.id);
+        const guests = sec('none').filter(([, i]) => on(i)).map(([x]) => x);
+        const adds = [];
+        sec('acc').filter(([, i]) => on(i)).forEach(([x, i]) => {
+          const ps = admin ? [...impBox.querySelectorAll(`[data-proj="${i}"]:checked:not(:disabled)`)].map((c) => Number(c.value)) : [];
+          const role = impBox.querySelector(`[data-role="${i}"]`)?.value || 'member';
+          ps.forEach((p) => adds.push({ project_id: p, user_id: x.user.id, role }));
+          if (ps.includes(pid)) attIds.push(x.user.id); else guests.push(x);
+        });
+        if (adds.length) { await q(sb.from('project_members').insert(adds).select('user_id')); clearMemberCache(); members = await projectMembers(pid, true); }
+        // tick the attendees (keeping what is already ticked), then redraw the table
+        const cur = new Set([...d.querySelectorAll('[name=att]:checked')].map((c) => c.value));
+        attIds.forEach((u) => cur.add(u));
+        const keepOwn = [...d.querySelectorAll('[name=own]:checked')].map((c) => c.value), keepView = [...d.querySelectorAll('[name=viewer]:checked')].map((c) => c.value);
+        const cols = ptCols(); cols[0].selected = [...cur]; cols[0].ids = new Set([...cols[0].ids, ...cur]); cols[1].selected = keepOwn; cols[2].selected = keepView;
+        d.querySelector('#ptWrap').innerHTML = peopleTable('ptSeries', ptPeople(), cols);
+        ptCtl = bindPeopleTable(d, 'ptSeries', cols);
+        attIds.forEach((u) => d.querySelector(`[data-pt-row="${u}"]`)?.classList.add('pt-new'));
+        // usual guests: append, skipping names / e-mails already listed
+        const gl = textToGuests(el.guests.value); const known = new Set(gl.map((g) => (g.email || g.name).toLowerCase()));
+        const newG = guests.map((x) => ({ name: x.user?.full_name || x.name || x.email, company: x.user?.company || '', email: x.email || x.user?.email || '', phone: x.user?.phone || '' })).filter((g) => !known.has((g.email || g.name).toLowerCase()));
+        if (newG.length) el.guests.value = guestsToText([...gl, ...newG]);
+        clearImport();
+        toast(t('ptImpDone', { a: attIds.length, p: adds.length, g: newG.length }));
+      });
+    };
+    d.querySelector('#icsBtn').onclick = () => d.querySelector('#icsInput').click();
+    d.querySelector('#icsInput').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const ev = parseIcs(await file.text());
+      if (!ev) return toast(t('importOutlookBad'), true);
+      showImport([...(ev.organizer ? [ev.organizer] : []), ...ev.people]).catch(fail);
+    };
+    d.querySelector('#pasteBtn').onclick = () => { const b = d.querySelector('#pasteBox'); b.hidden = !b.hidden; if (!b.hidden) d.querySelector('#pasteTxt').focus(); };
+    d.querySelector('#pasteUse').onclick = () => {
+      const add = parseAddresses(d.querySelector('#pasteTxt').value);
+      if (!add.length) return;
+      showImport(add).catch(fail); d.querySelector('#pasteBox').hidden = true; d.querySelector('#pasteTxt').value = '';
+    };
     const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
     el.include_kpis.addEventListener('change', syncKpi);
     kpiPicker(d.querySelector('#kpiPick'), pid, s?.kpi_ids ?? null, s?.show_sap ?? true).then(syncKpi).catch(fail);
@@ -871,6 +963,8 @@ function itemDialog(it, members, onSaved) {
 }
 
 function editMeetingDialog(m, members, onSaved) {
+  const ownPeople = [...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()];
+  const ownCols = [{ key: 'own', label: t('ptOwner'), ids: null, selected: m.owner_ids || [] }];
   openDialog(`<form method="dialog" novalidate class="stack">${dialogHead(t('editMeeting'))}
     <label class="field"><span class="lbl">${esc(t('title'))}</span><input class="input" name="title" value="${esc(m.title)}"></label>
     <div class="form-grid three">
@@ -880,12 +974,12 @@ function editMeetingDialog(m, members, onSaved) {
     </div>
     <div>${blocBox(m.project_id, meetingBlocs(m))}</div>
     <div id="kpiPickM"></div>
-    <fieldset><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${pickerSearch('own')}${groupChips('own')}<div class="check-grid picker">${personChecks([...new Map([...members.map((p) => [p.id, p]), ...(m.owner_ids || []).filter((x) => !members.some((p) => p.id === x)).map((x) => [x, { id: x, full_name: personName(x) }])]).values()], 'own', m.owner_ids || [])}</div></fieldset>
+    <fieldset class="pt-field"><legend>${esc(t('owners'))}</legend><p class="small muted" style="margin:0 0 6px">${esc(t('ownersHint'))}</p>${peopleTable('ptOwn', ownPeople, ownCols)}</fieldset>
     <label class="field"><span class="lbl">${esc(t('preparedBy'))}</span><select class="input" name="prepared_by"><option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === (m.prepared_by || m.chair_id) ? 'selected' : ''}>${esc(p.full_name || p.username)}</option>`).join('')}</select></label>
     <label class="field"><span class="lbl">${esc(t('objective'))}</span><textarea class="input" name="objective" rows="3">${esc(m.objective || '')}</textarea></label>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
-    bindGroupChips(d); bindPickers(d);
+    bindPeopleTable(d, 'ptOwn', ownCols);
     q(sb.from('agenda_items').select('id').eq('meeting_id', m.id).eq('is_kpi', true)).then((r) => (r.length ? kpiPicker(d.querySelector('#kpiPickM'), m.project_id, m.kpi_ids ?? null, m.show_sap) : null)).catch(fail);
     f.onsubmit = (e) => {
       e.preventDefault();

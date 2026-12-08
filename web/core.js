@@ -249,6 +249,84 @@ export function bindGroupChips(root) {
     boxes.forEach((c) => { c.checked = on; c.dispatchEvent(new Event('change', { bubbles: true })); });
   })));
 }
+// ───────── People table: one row per person, one tick column per role (series / meeting dialogs) ─────────
+// cols: [{ key, label, ids (selectable people; null = everyone in the list), selected, implied: [keys] }]
+// Checkboxes are named after the column key (value = user id), so the dialogs read them as before.
+export function peopleTable(id, people, cols) {
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const sel = Object.fromEntries(cols.map((c) => [c.key, new Set(c.selected || [])]));
+  const rank = (p) => (cols.some((c) => sel[c.key].has(p.id)) ? 0 : cols.some((c) => c.ids && !c.ids.has(p.id)) ? 2 : 1);
+  const nm = (p) => p.full_name || p.username || '';
+  const list = [...byId.values()].sort((a, b) => rank(a) - rank(b) || nm(a).localeCompare(nm(b)));
+  const one = cols.length === 1;
+  const gcols = `minmax(0,1fr) ${cols.map(() => 'var(--pt-col)').join(' ')}`;
+  const cell = (c, p) => {
+    const can = !c.ids || c.ids.has(p.id);
+    const box = `<input type="checkbox" name="${c.key}" value="${p.id}" ${sel[c.key].has(p.id) ? 'checked' : ''} ${can ? '' : 'disabled hidden'} aria-label="${esc(`${nm(p)} · ${c.label}`)}">`;
+    return `<span class="pt-cell">${box}${c.implied ? `<span class="pt-implied" hidden title="${esc(t('ptImpliedHint'))}">${icon('check')}${esc(t('ptAlready'))}</span>` : ''}${can ? '' : `<span class="pt-na" title="${esc(t('ptNotInProject'))}">·</span>`}</span>`;
+  };
+  return `<div class="ptable" id="${id}" data-pt-cols="${cols.map((c) => c.key).join(',')}">
+    <div class="pt-tools"><label class="field grow"><span class="sr">${esc(t('search'))}</span><input class="input sm" type="search" data-pt-search placeholder="${esc(t('searchName'))}"></label>
+      <div class="pt-show" role="group" aria-label="${esc(t('ptShow'))}"><button type="button" data-pt-show="on" aria-pressed="true">${esc(t('ptTickedFirst'))}</button><button type="button" data-pt-show="all" aria-pressed="false">${esc(t('ptEveryone'))}</button></div>
+      <span data-pt-extra></span></div>
+    ${state.groups.length ? `<div class="chips pt-groups"><span class="small muted">${esc(t('addGroup'))}</span>${state.groups.map((g) => `<span class="pt-g"><button type="button" class="chip" data-pt-group="${g.id}" aria-haspopup="${one ? 'false' : 'menu'}">${icon('users')}${esc(g.name)}${one ? '' : ' ▾'}</button></span>`).join('')}</div>` : ''}
+    <div class="pt-box" style="--pt-grid:${gcols}">
+      <div class="pt-row pt-head"><span>${esc(t('name'))}</span>${cols.map((c) => `<span>${esc(c.label)}<b data-pt-count="${c.key}">0</b></span>`).join('')}</div>
+      <div class="pt-body">${list.map((p) => `<div class="pt-row" data-pt-row="${p.id}" data-pick="${esc(fold(`${nm(p)} ${p.username || ''} ${p.company || ''}`))}" data-rank="${rank(p)}"><span class="pt-name">${esc(nm(p))}${p.company ? `<small>${esc(p.company)}</small>` : ''}</span>${cols.map((c) => cell(c, p)).join('')}</div>`).join('') || `<p class="small muted pt-empty">${esc(t('noMembers'))}</p>`}</div>
+    </div></div>`;
+}
+export function bindPeopleTable(root, id, cols) {
+  const box = root.querySelector(`#${id}`); if (!box) return;
+  const body = box.querySelector('.pt-body');
+  const sync = () => {
+    cols.forEach((c) => { const n = box.querySelector(`[data-pt-count="${c.key}"]`); if (n) n.textContent = [...box.querySelectorAll(`[name="${c.key}"]:checked`)].filter((x) => !(c.implied && x.closest('.pt-cell').querySelector('.pt-implied:not([hidden])'))).length; });
+    box.querySelectorAll('[data-pt-row]').forEach((r) => {
+      const on = [...r.querySelectorAll('input:checked')].length > 0;
+      r.classList.toggle('on', on);
+      cols.filter((c) => c.implied).forEach((c) => {
+        const imp = c.implied.some((k) => r.querySelector(`[name="${k}"]:checked`));
+        const inp = r.querySelector(`[name="${c.key}"]`); const lab = inp?.parentElement.querySelector('.pt-implied');
+        if (!inp || !lab) return;
+        inp.hidden = imp || inp.disabled;
+        lab.hidden = !imp;
+      });
+    });
+  };
+  const order = (ticked) => {
+    const rows = [...body.querySelectorAll('[data-pt-row]')];
+    const nm = (r) => r.querySelector('.pt-name').firstChild.textContent;
+    rows.sort((a, b) => (ticked ? Number(!a.classList.contains('on')) - Number(!b.classList.contains('on')) || Number(a.dataset.rank === '2') - Number(b.dataset.rank === '2') : 0) || nm(a).localeCompare(nm(b)));
+    rows.forEach((r) => body.appendChild(r));
+  };
+  box.querySelectorAll('[data-pt-show]').forEach((b) => (b.onclick = () => { box.querySelectorAll('[data-pt-show]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); order(b.dataset.ptShow === 'on'); }));
+  const s = box.querySelector('[data-pt-search]');
+  s.oninput = () => { const q = fold(s.value.trim()); box.querySelectorAll('[data-pt-row]').forEach((r) => (r.hidden = Boolean(q) && !r.dataset.pick.includes(q))); };
+  s.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+  box.addEventListener('change', (e) => { if (e.target.matches('input[type=checkbox]')) sync(); });
+  // Group chip: one column = toggle that group; several columns = a small menu (add as attendees / owners / viewers).
+  const addGroup = (gid, key) => {
+    const ids = new Set(groupMemberIds(gid));
+    const boxes = [...box.querySelectorAll(`[name="${key}"]`)].filter((c) => ids.has(c.value) && !c.disabled);
+    if (!boxes.length) return toast(t('groupNobodyHere'), true);
+    const on = !boxes.every((c) => c.checked);
+    boxes.forEach((c) => (c.checked = on));
+    sync();
+  };
+  const closeMenus = () => box.querySelectorAll('.pt-menu').forEach((m) => m.remove());
+  box.querySelectorAll('[data-pt-group]').forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    const gid = Number(b.dataset.ptGroup);
+    if (cols.length === 1) return addGroup(gid, cols[0].key);
+    const had = b.parentElement.querySelector('.pt-menu'); closeMenus(); if (had) return;
+    const m = document.createElement('span'); m.className = 'pt-menu'; m.setAttribute('role', 'menu');
+    m.innerHTML = cols.map((c) => `<button type="button" role="menuitem" data-k="${c.key}">${esc(c.groupLabel || c.label)}</button>`).join('');
+    m.querySelectorAll('button').forEach((x) => (x.onclick = (ev) => { ev.stopPropagation(); closeMenus(); addGroup(gid, x.dataset.k); }));
+    b.parentElement.appendChild(m);
+  }));
+  box.closest('dialog')?.addEventListener('click', closeMenus);
+  sync();
+  return { sync, order: () => order(box.querySelector('[data-pt-show="on"]').getAttribute('aria-pressed') === 'true') };
+}
 // ───────── Meeting series (actions belong to one) ─────────
 export async function refreshSeries() {
   const { data, error } = await sb.from('meeting_series').select('id, name, project_id, active, include_jph').order('name');
