@@ -1,7 +1,8 @@
 // Admin › Users: export the user list to Excel and bulk-import users from the same file.
 // Passwords never travel in the file: each new person gets a random temporary password, e-mailed with the
 // welcome e-mail when they have an address, otherwise listed on a login sheet downloaded once after the import.
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
+import { parseIcs, parseAddresses } from './outlook-import.js';
 import { sb, state, icon, esc, toast, busy, q, openDialog, dialogHead, loadScript, saveBlob, fileStamp, EMAIL_RE, errText } from './core.js';
 
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
@@ -138,6 +139,38 @@ function parseUsers(wb, existing) {
   return { rows, sheet: ws.name, projectCols: Object.keys(map.projects || {}).length };
 }
 
+// People from an Outlook invitation (.ics) or a pasted To/Cc line: same review as the Excel file (match by e-mail, then
+// full name in any word order; never a second account). Roles come from the project ticks chosen in the preview.
+const nameFromEmail = (e) => e.split('@')[0].split(/[._-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+function parsePeople(list, existing) {
+  const byEmail = new Map(existing.filter((u) => u.email).map((u) => [u.email.toLowerCase(), u]));
+  const fullKey = (n) => norm(n).split(' ').filter(Boolean).sort().join(' ');
+  const byFull = new Map(existing.filter((u) => u.full_name).map((u) => [fullKey(u.full_name), u]));
+  const taken = new Set(existing.map((u) => u.username));
+  const rows = [], seen = new Set();
+  list.forEach((x, i) => {
+    const email = (x.email || '').toLowerCase(), name = (x.name || '').trim() || (email ? nameFromEmail(email) : '');
+    if (!email && !name) return;
+    const known = (email && byEmail.get(email)) || (name && byFull.get(fullKey(name))) || null;
+    const key = known ? `u:${known.id}` : email || fullKey(name);
+    if (seen.has(key)) return; seen.add(key);
+    const rec = { line: i + 1, invite: true, username: '', full_name: name, email, language: getLang(), company: '', phone: '', admin: '', roles: {}, problems: [] };
+    if (known) {
+      Object.assign(rec, { username: known.username, full_name: known.full_name || name, email: known.email || '', language: known.language || rec.language, existing: known,
+        matched: email && byEmail.get(email) === known ? 'email' : 'name' });
+    } else {
+      const base = (email ? email.split('@')[0] : norm(name).split(' ').filter(Boolean).slice(0, 2).join('.')).toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 26) || 'user';
+      let u = base.length >= 3 ? base : `${base}.user`, n = 2;
+      while (taken.has(u)) u = `${base}${n++}`;
+      rec.username = u; rec.derived = true; taken.add(u);
+      if (email && !EMAIL_RE.test(email)) rec.problems.push(t('badEmail'));
+      if (!/^[a-z0-9._-]{3,30}$/.test(u)) rec.problems.push(t('BAD_USERNAME'));
+    }
+    rows.push(rec);
+  });
+  return { rows, sheet: t('uiInvitation'), projectCols: 1, invite: true };
+}
+
 // ───────── Dialog: file → preview → import → results ─────────
 export function importUsersDialog(onDone) {
   let parsed = null;
@@ -147,14 +180,32 @@ export function importUsersDialog(onDone) {
       <label class="field grow" style="min-width:260px"><span class="lbl">${esc(t('sapFile'))}</span><input class="input" type="file" name="file" accept=".xlsx"></label>
       <button class="btn" type="button" id="impTpl">${icon('download')}${esc(t('impTemplate'))}</button>
     </div>
+    <div class="import-box"><p class="small" style="margin:0 0 6px"><b>${esc(t('uiOrInvite'))}</b> <span class="muted">${esc(t('uiInviteHint'))}</span></p>
+      <div class="row wrap" style="gap:8px"><input type="file" id="icsInput" accept=".ics,text/calendar" hidden>
+        <button class="btn sm" type="button" id="icsBtn">${icon('calendar')}${esc(t('ptImportInvite'))}</button>
+        <button class="btn ghost sm" type="button" id="pasteBtn">${icon('users')}${esc(t('pasteAttendees'))}</button></div>
+      <div id="pasteBox" hidden class="stack-sm" style="margin-top:8px"><textarea class="input" id="pasteTxt" rows="3" placeholder="${esc(t('pasteAttendeesPh'))}"></textarea>
+        <div><button class="btn sm" type="button" id="pasteUse">${esc(t('pasteUse'))}</button></div></div></div>
     <div id="impPreview"></div>
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit" disabled>${esc(t('impRun'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), box = d.querySelector('#impPreview'), go = f.querySelector('[type=submit]');
     d.querySelector('#impTpl').onclick = (e) => busy(e.currentTarget, exportUsers, t('preparing'));
+    // Invitation source: the ticked projects + role apply to everyone ticked in the list; existing accounts only gain those projects.
+    let invPick = new Set(), invRole = 'member';
     const plan = () => {
       const upd = f.elements.update?.checked;
+      if (parsed.invite) {
+        const roles = Object.fromEntries([...invPick].map((pid) => [pid, invRole]));
+        return parsed.rows.map((r) => {
+          const add = r.existing ? Object.fromEntries(Object.entries(roles).filter(([pid]) => !parsed.members.some((m) => m.user_id === r.existing.id && m.project_id === Number(pid)))) : roles;
+          return { ...r, roles: add, action: r.problems.length ? 'error' : r.off ? 'skip' : r.existing ? (Object.keys(add).length ? 'update' : 'skip') : 'create' };
+        });
+      }
       return parsed.rows.map((r) => ({ ...r, action: r.problems.length ? 'error' : r.existing ? (upd ? 'update' : 'skip') : 'create' }));
     };
+    const invBar = () => `<div class="card flat stack-sm" style="padding:10px 12px"><p class="small" style="margin:0"><b>${esc(t('uiInvProjects'))}</b> <span class="muted">${esc(t('uiInvProjectsHint'))}</span></p>
+      <div class="row wrap" style="gap:6px;align-items:center">${projectsForRoles().filter((p) => p.active !== false).map((p) => `<label class="chip check-chip"><input type="checkbox" data-invp value="${p.id}" ${invPick.has(String(p.id)) ? 'checked' : ''}><span>${esc(p.is_global ? t('jphAllProjects') : p.code)}</span></label>`).join('')}
+        <select class="input sm" id="invRole" style="width:auto;min-height:34px" aria-label="${esc(t('role'))}">${['member', 'planner', 'chair', 'manager'].map((r) => `<option value="${r}" ${r === invRole ? 'selected' : ''}>${esc(t(`role${r[0].toUpperCase()}${r.slice(1)}`))}</option>`).join('')}</select></div></div>`;
     const draw = () => {
       const rows = plan();
       const n = (a) => rows.filter((r) => r.action === a).length;
@@ -164,15 +215,18 @@ export function importUsersDialog(onDone) {
         ${parsed.projectCols ? '' : `<p class="small muted">${esc(t('impNoProjectCols'))}</p>`}
         <label class="check"><input type="checkbox" name="welcome" ${f.elements.welcome?.checked ? 'checked' : ''}><span>${esc(t('impWelcome'))}</span></label>
         <p class="small muted" style="margin:0">${esc(t('impWelcomeLater'))}</p>
-        <label class="check"><input type="checkbox" name="update" ${f.elements.update?.checked ? 'checked' : ''}><span>${esc(t('impUpdate'))}</span></label>
+        ${parsed.invite ? invBar() : `<label class="check"><input type="checkbox" name="update" ${f.elements.update?.checked ? 'checked' : ''}><span>${esc(t('impUpdate'))}</span></label>`}
         <div class="table-wrap" style="max-height:340px;overflow:auto"><table class="table"><thead><tr><th>#</th><th>${esc(t('username'))}</th><th>${esc(t('fullName'))}</th><th>${esc(t('email'))}</th><th>${esc(t('impRoles'))}</th><th>${esc(t('impAction'))}</th></tr></thead><tbody>
-        ${rows.map((r) => `<tr><td class="num small">${r.line}</td><td class="nowrap"><b>${esc(r.username)}</b>${r.derived ? ` <span class="small muted">(${esc(t('impDerived'))})</span>` : ''}</td><td>${esc(r.full_name || r.existing?.full_name || '')}</td><td class="small">${esc(r.email) || `<span class="muted">${esc(t('impNoEmail'))}</span>`}${r.emailDiffers ? `<span class="small" style="display:block;color:var(--late,#c2410c)">${esc(t('impEmailDiffers', { e: r.emailDiffers }))}</span>` : ''}</td>
+        ${rows.map((r, i) => `<tr${r.off ? ' class="muted"' : ''}><td class="num small">${parsed.invite ? `<input type="checkbox" data-invrow="${i}" ${r.off ? '' : 'checked'} aria-label="${esc(r.full_name || r.username)}">` : r.line}</td><td class="nowrap"><b>${esc(r.username)}</b>${r.derived ? ` <span class="small muted">(${esc(t('impDerived'))})</span>` : ''}</td><td>${esc(r.full_name || r.existing?.full_name || '')}</td><td class="small">${esc(r.email) || `<span class="muted">${esc(t('impNoEmail'))}</span>`}${r.emailDiffers ? `<span class="small" style="display:block;color:var(--late,#c2410c)">${esc(t('impEmailDiffers', { e: r.emailDiffers }))}</span>` : ''}</td>
           <td class="small">${r.isAdmin ? `<span class="badge admin">${esc(t('roleAdmin'))}</span> ` : ''}${esc(roleTxt(r))}${r.groups ? `<span style="display:block">${r.groups.length ? r.groups.map((g) => `<span class="badge grp">${icon('users')}${esc(g)}${state.groups.some((x) => x.name.toLowerCase() === g.toLowerCase()) ? '' : ` · ${esc(t('newGroupMark'))}`}</span>`).join(' ') : `<span class="muted">${esc(t('noGroup'))}</span>`}</span>` : ''}</td>
           <td>${r.action === 'error' ? `<span class="badge late">${esc(r.problems.join(' · '))}</span>` : `<span class="badge${r.action === 'skip' ? ' off' : r.action === 'create' ? ' st-done' : ' st-in_progress'}">${esc(t(`imp_${r.action}`))}</span>`}${r.matched ? `<span class="small muted" style="display:block">${esc(t(r.matched === 'email' ? 'impMatchedEmail' : 'impMatchedName', { u: r.username }))}</span>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>`;
-      f.elements.update.onchange = draw;
+      if (f.elements.update) f.elements.update.onchange = draw;
+      box.querySelectorAll('[data-invp]').forEach((c) => (c.onchange = () => { c.checked ? invPick.add(c.value) : invPick.delete(c.value); draw(); }));
+      const rs = box.querySelector('#invRole'); if (rs) rs.onchange = () => { invRole = rs.value; draw(); };
+      box.querySelectorAll('[data-invrow]').forEach((c) => (c.onchange = () => { parsed.rows[Number(c.dataset.invrow)].off = !c.checked; draw(); }));
       const matchedN = rows.filter((r) => r.matched).length;
-      if (matchedN && !f.elements.update.checked) box.querySelector('.stack-sm > p.small').insertAdjacentHTML('afterend', `<p class="small" style="color:var(--late,#c2410c)">${esc(t('impMatchedHint', { n: matchedN }))}</p>`);
+      if (matchedN && !parsed.invite && !f.elements.update.checked) box.querySelector('.stack-sm > p.small').insertAdjacentHTML('afterend', `<p class="small" style="color:var(--late,#c2410c)">${esc(t('impMatchedHint', { n: matchedN }))}</p>`);
       go.disabled = !rows.some((r) => r.action === 'create' || r.action === 'update');
     };
     f.elements.file.onchange = () => busy(go, async () => {
@@ -185,6 +239,27 @@ export function importUsersDialog(onDone) {
       if (!parsed || !parsed.rows.length) { box.innerHTML = `<p class="err-box">${esc(t('impNoRows'))}</p>`; go.disabled = true; parsed = null; return; }
       draw();
     }, t('sapReading'));
+    const fromList = async (list) => {
+      if (!list.length) { box.innerHTML = `<p class="err-box">${esc(t('impNoRows'))}</p>`; go.disabled = true; return; }
+      const [existing, members] = await Promise.all([q(sb.from('profiles').select('*')), q(sb.from('project_members').select('project_id, user_id'))]);
+      parsed = { ...parsePeople(list, existing), members }; f.elements.file.value = '';
+      draw();
+    };
+    d.querySelector('#icsBtn').onclick = () => d.querySelector('#icsInput').click();
+    d.querySelector('#icsInput').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const ev = parseIcs(await file.text());
+      if (!ev) return toast(t('importOutlookBad'), true);
+      fromList([...(ev.organizer ? [ev.organizer] : []), ...ev.people]).catch((err) => toast(errText(err), true));
+    };
+    d.querySelector('#pasteBtn').onclick = () => { const b = d.querySelector('#pasteBox'); b.hidden = !b.hidden; if (!b.hidden) d.querySelector('#pasteTxt').focus(); };
+    d.querySelector('#pasteUse').onclick = () => {
+      const add = parseAddresses(d.querySelector('#pasteTxt').value);
+      if (!add.length) return;
+      d.querySelector('#pasteBox').hidden = true; d.querySelector('#pasteTxt').value = '';
+      fromList(add).catch((err) => toast(errText(err), true));
+    };
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!parsed) return;

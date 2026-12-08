@@ -229,3 +229,7 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   fields unchanged). Meeting Edit dialog uses it for owners. "Import from invitation (.ics)" / "Paste attendees" in the series dialog:
   project accounts → Attends; accounts of other projects → administrators tick the project(s) + role to add them (`project_members`
   insert; series' project ticked = they attend; otherwise usual guest); no account → usual guests.
+- Users from an invitation: Admin › Users › Import users also takes an Outlook invitation (.ics) or a pasted To/Cc line
+  (`parsePeople` in users-import.js; same review: matched by e-mail, then full name in any order). Preview: tick the project(s)
+  (JPH = all projects) + one role for the ticked people, untick rows; new people get accounts (welcome e-mail off by default),
+  existing accounts only gain the projects they are not in (their other roles and details stay).
