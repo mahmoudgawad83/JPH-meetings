@@ -220,3 +220,6 @@ summary), daily KPIs and SAP PM performance / quality figures per bloc. Full spe
   styles.css (page fade, dialog scale-in + blurred backdrop, board lift / settle, one overdue pulse on a new page, all-done cheer).
   KPIs move slower on purpose (count-up 1.1 s, KPI charts 1 s easeOutCubic, tiles 0.6 s staggered, SAP bars grow 1 s); action trend
   charts stay 450 ms. Nothing replays on a live refresh (`state.refreshing`); everything off with prefers-reduced-motion.
+- Monthly series (Build 34): `meeting_series.recurrence` adds `monthly` + `monthly_rule` ('w1-1' … 'wL-5' = 1st…4th / last weekday,
+  1 = Monday; 'd1' … 'd28' / 'dL' = a date / last day). Helpers `MONTHLY_RE`, `monthlyDate`, `nextMonthly`, `monthlyLabel` in core.js.
+  Series dialog `#monthBox` (shows the next date), series list label, New meeting date = next meeting day, .ics RRULE FREQ=MONTHLY.

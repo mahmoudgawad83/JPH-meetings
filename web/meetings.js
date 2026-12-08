@@ -1,5 +1,5 @@
 // Meeting series, meetings list, meeting page and meeting mode (projector).
-import { t, getLang, LANGS, LANG_NAMES } from './i18n.js';
+import { t, getLang, LANGS, LANG_NAMES, locale } from './i18n.js';
 import {
   sb, state, $app, icon, esc, today, isoDate, pad, toast, busy, q, validate, render, openDialog, dialogHead, confirmDialog,
   canManage, isAdmin, activeProjects, managedProjects, meetingProjects, canCreateMeeting, isMeetingOwner, canNoteMeeting, projectLabel, jphBlocChecks, isGlobal, projectById, personName, projectMembers, EMAIL_RE,
@@ -10,14 +10,14 @@ import { sapPanel } from './sap.js';
 import { actionRow, actionDialog, bindActionCards } from './actions.js';
 import { exportMinutes } from './exports.js';
 import { kpiGrids, loadKpis, expandKpisForBlocs } from './kpis.js';
-import { live, skeleton, tickOn, doneBurst, ringSvg, motionOk } from './core.js';
+import { live, skeleton, tickOn, doneBurst, ringSvg, motionOk, monthlyLabel, nextMonthly } from './core.js';
 import { meetingIcs, meetingsIcs, seriesIcs } from './ics.js';
 import { parseIcs, parseAddresses, matchPeople } from './outlook-import.js';
 import { syncActionsDialog } from './minutes-sync.js';
 
 const MTG_ICON = { planned: 'calendar', in_progress: 'play', closed: 'done' };
 const mtgBadge = (m) => `<span class="badge mtg-${m.status}">${icon(MTG_ICON[m.status])}${esc(t(`mtg_${m.status}`))}</span>`;
-const RECUR = ['daily', 'weekly', 'adhoc'];
+const RECUR = ['daily', 'weekly', 'monthly', 'adhoc'];
 // Blocs a meeting covers: the ones it was given, or every bloc of its project.
 // JPH-level meetings: only the ticked blocs (none = JPH-level actions only).
 export const meetingBlocs = (m) => (m.bloc_ids?.length || isGlobal(m.project_id) ? m.bloc_ids || [] : blocsOf(m.project_id).map((b) => b.id));
@@ -336,7 +336,8 @@ async function newMeetingDialog(projectId) {
       if (s) {
         if (!imported) { // details read from Outlook stay as imported
           el.title.value = s.name; el.location.value = s.default_location || el.location.value; el.objective.value = s.default_objective || '';
-          el.starts_at.value = `${el.starts_at.value.slice(0, 10)}T${s.default_time || '08:30'}`;
+          const nx = s.recurrence === 'monthly' ? nextMonthly(s.monthly_rule) : null; // monthly: the next meeting day
+          el.starts_at.value = `${nx ? isoDate(nx) : el.starts_at.value.slice(0, 10)}T${s.default_time || '08:30'}`;
         }
         d.querySelector('#tplInfo').textContent = t('tplInfo', { n: (s.agenda_template || []).length, a: (s.default_attendees || []).length + (s.default_guests || []).length });
         if (s.bloc_ids?.length) d.querySelector('#blocBox').innerHTML = blocBox(pid, s.bloc_ids);
@@ -430,7 +431,7 @@ export async function renderSeries() {
       ${canCreate ? `<button class="btn primary" type="button" id="newSeries">${icon('plus')}${esc(t('newSeries'))}</button>` : ''}</div>
     ${rows.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${esc(t('name'))}</th><th>${esc(t('project'))}</th><th>${esc(t('recurrence'))}</th><th>${esc(t('agenda'))}</th><th>${esc(t('attendees'))}</th><th><span class="sr">${esc(t('edit'))}</span></th></tr></thead><tbody>
       ${rows.map((s) => `<tr><td><strong>${esc(s.name)}</strong>${s.active ? '' : ` <span class="badge off">${esc(t('inactive'))}</span>`}<div class="small muted">${esc(s.default_location || '')}</div></td>
-        <td>${isGlobal(s.project_id) ? levelHtml({ project_id: s.project_id }) : esc(projectById(s.project_id)?.code || '')}${s.bloc_ids?.length && (isGlobal(s.project_id) || blocsOf(s.project_id, true).length > 1) ? `<div class="small muted">${esc(blocNames(s.bloc_ids))}</div>` : ''}</td><td class="nowrap">${esc(t(`rec_${s.recurrence}`))} · <span class="num">${esc(s.default_time)}</span></td>
+        <td>${isGlobal(s.project_id) ? levelHtml({ project_id: s.project_id }) : esc(projectById(s.project_id)?.code || '')}${s.bloc_ids?.length && (isGlobal(s.project_id) || blocsOf(s.project_id, true).length > 1) ? `<div class="small muted">${esc(blocNames(s.bloc_ids))}</div>` : ''}</td><td class="nowrap">${esc(t(`rec_${s.recurrence}`))}${s.recurrence === 'monthly' && s.monthly_rule ? ` · ${esc(monthlyLabel(s.monthly_rule))}` : ''} · <span class="num">${esc(s.default_time)}</span></td>
         <td class="small">${(s.agenda_template || []).length}</td><td class="small">${(s.default_attendees || []).length}</td>
         <td style="text-align:end" class="nowrap">${s.active && s.recurrence !== 'adhoc' ? `<button class="btn sm" type="button" data-ics="${s.id}" title="${esc(t('addSeriesToCalendarHint'))}">${icon('calendar')}${esc(t('addToCalendar'))}</button> ` : ''}${canCreateMeeting(s.project_id) ? `<button class="btn sm" type="button" data-edit="${s.id}">${esc(t('edit'))}</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : `<div class="card empty">${icon('series')}<p>${esc(t('noSeriesYet'))}</p></div>`}`);
@@ -462,6 +463,13 @@ async function seriesDialog(s) {
       <label class="field"><span class="lbl">${esc(t('defaultTime'))}</span><input class="input" type="time" name="default_time" value="${esc(s?.default_time || '08:30')}"></label>
       <label class="field"><span class="lbl">${esc(t('minutesLanguage'))}</span><select class="input" name="language">${LANGS.map((l) => `<option value="${l}" ${(s?.language || getLang()) === l ? 'selected' : ''}>${LANG_NAMES[l]}</option>`).join('')}</select></label>
     </div>
+    <div id="monthBox" class="form-grid three" ${s?.recurrence === 'monthly' ? '' : 'hidden'}>
+      <label class="field"><span class="lbl">${esc(t('monthOn'))}</span><select class="input" name="mkind"><option value="w" ${(s?.monthly_rule || 'w1-1')[0] === 'w' ? 'selected' : ''}>${esc(t('mByWeekday'))}</option><option value="d" ${(s?.monthly_rule || 'w1-1')[0] === 'd' ? 'selected' : ''}>${esc(t('mByDate'))}</option></select></label>
+      <label class="field" data-mk="w"><span class="lbl">${esc(t('mWeek'))}</span><select class="input" name="mweek">${['1', '2', '3', '4', 'L'].map((w) => `<option value="${w}" ${(s?.monthly_rule || 'w1-1').startsWith(`w${w}-`) ? 'selected' : ''}>${esc(t(`wk_${w}`))}</option>`).join('')}</select></label>
+      <label class="field" data-mk="w"><span class="lbl">${esc(t('mWeekdayLbl'))}</span><select class="input" name="mdow">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${(s?.monthly_rule || 'w1-1')[0] === 'w' && (s?.monthly_rule || 'w1-1').endsWith(`-${n}`) ? 'selected' : ''}>${esc(new Date(2024, 0, n, 12).toLocaleDateString(locale(), { weekday: 'long' }))}</option>`).join('')}</select></label>
+      <label class="field" data-mk="d"><span class="lbl">${esc(t('mDateLbl'))}</span><select class="input" name="mday">${[...Array.from({ length: 28 }, (_, i) => String(i + 1)), 'L'].map((n) => `<option value="${n}" ${(s?.monthly_rule || 'w1-1') === `d${n}` ? 'selected' : ''}>${esc(n === 'L' ? t('mLastDay') : n)}</option>`).join('')}</select></label>
+      <p class="small muted" id="monthNext" style="grid-column:1/-1;margin:0"></p>
+    </div>
     <label class="field"><span class="lbl">${esc(t('location'))} <span class="opt">(${esc(t('optional'))})</span></span><input class="input" name="default_location" value="${esc(s?.default_location || '')}" placeholder="${esc(t('locationHint'))}"></label>
     <label class="field"><span class="lbl">${esc(t('agendaTemplate'))}</span><textarea class="input" name="tpl" rows="5" placeholder="${esc(t('agendaTemplatePh'))}">${esc(tplText)}</textarea><span class="hint">${esc(t('agendaTemplateHint'))}</span></label>
     <fieldset><legend>${esc(t('defaultAttendees'))}</legend>${pickerSearch('att')}${groupChips('att')}<div class="check-grid picker" id="attBox">${attChecks()}</div></fieldset>
@@ -478,6 +486,15 @@ async function seriesDialog(s) {
     ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span>${esc(t('active'))}</span></label>` : ''}
     <div class="dialog-foot"><button class="btn" type="button" data-close>${esc(t('cancel'))}</button><button class="btn primary" type="submit">${esc(t('save'))}</button></div></form>`, (d) => {
     const f = d.querySelector('form'), el = f.elements;
+    // Monthly: which day of the month (rule 'w1-1' … or 'd5'); the next date is shown under the choice.
+    const mRule = () => (el.mkind.value === 'w' ? `w${el.mweek.value}-${el.mdow.value}` : `d${el.mday.value}`);
+    const showMonth = () => {
+      const box = d.querySelector('#monthBox'); box.hidden = el.recurrence.value !== 'monthly';
+      box.querySelectorAll('[data-mk]').forEach((x) => (x.hidden = x.dataset.mk !== el.mkind.value));
+      const nx = nextMonthly(mRule()); d.querySelector('#monthNext').textContent = nx ? t('mNextOn', { d: fmtDateLong(nx.toISOString()) }) : '';
+    };
+    ['recurrence', 'mkind', 'mweek', 'mdow', 'mday'].forEach((n) => el[n].addEventListener('change', showMonth));
+    showMonth();
     el.project_id.onchange = async () => { pid = Number(el.project_id.value); members = await projectMembers(pid); d.querySelector('#attBox').innerHTML = attChecks(); d.querySelector('#ownBox').innerHTML = ownChecks(); kpiPicker(d.querySelector('#kpiPick'), pid, null, true).then(syncKpi).catch(fail); d.querySelector('#blocBox').innerHTML = blocBox(pid, blocsOf(pid).map((b) => b.id)); };
     bindGroupChips(d); bindPickers(d); dlg = d;
     const syncKpi = () => { d.querySelector('#kpiPick').hidden = !el.include_kpis.checked; };
@@ -494,7 +511,7 @@ async function seriesDialog(s) {
           return { title, duration_min: /^\d+$/.test(mins || '') ? Number(mins) : null };
         });
         const row = {
-          name: el.name.value.trim(), recurrence: el.recurrence.value, default_time: el.default_time.value || '08:30',
+          name: el.name.value.trim(), recurrence: el.recurrence.value, default_time: el.default_time.value || '08:30', monthly_rule: el.recurrence.value === 'monthly' ? mRule() : null,
           language: el.language.value, default_location: el.default_location.value.trim(), agenda_template: tpl,
           default_attendees: [...f.querySelectorAll('[name=att]:checked')].map((c) => c.value),
           owner_ids: [...f.querySelectorAll('[name=own]:checked')].map((c) => c.value),

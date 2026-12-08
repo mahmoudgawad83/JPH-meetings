@@ -40,7 +40,7 @@ create table if not exists public.meeting_series (
   id serial primary key,
   project_id int not null references public.projects(id) on delete cascade,
   name text not null,
-  recurrence text not null default 'daily' check (recurrence in ('daily','weekly','adhoc')),
+  recurrence text not null default 'daily' check (recurrence in ('daily','weekly','monthly','adhoc')),
   default_time text not null default '08:30',
   default_location text not null default '',
   language text not null default 'fr' check (language in ('en','fr')),
@@ -1921,6 +1921,16 @@ begin
 end $$;
 revoke all on function public.submit_idea(text, text, text, text, text, text) from public;
 grant execute on function public.submit_idea(text, text, text, text, text, text) to anon, authenticated;
+
+-- Build 34: monthly meeting series. monthly_rule = 'w<1-4|L>-<1-7>' (1st…4th or last weekday, 1 = Monday)
+-- or 'd<1-28|L>' (a date, or the last day of the month).
+alter table public.meeting_series drop constraint if exists meeting_series_recurrence_check;
+alter table public.meeting_series add constraint meeting_series_recurrence_check check (recurrence in ('daily','weekly','monthly','adhoc'));
+alter table public.meeting_series add column if not exists monthly_rule text;
+do $$ begin
+  alter table public.meeting_series add constraint meeting_series_monthly_rule_chk
+    check (monthly_rule is null or monthly_rule ~ '^(w[1-4L]-[1-7]|d([1-9]|1[0-9]|2[0-8]|L))$');
+exception when duplicate_object then null; end $$;
 
 -- The e-mail job (secret / service_role key) reads every table and view, including ones added above.
 grant select on all tables in schema public to service_role;

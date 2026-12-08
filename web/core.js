@@ -70,6 +70,27 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 export const spinner = '<span class="spinner" aria-hidden="true"></span>';
 export const initials = (p) => (p?.full_name || p?.username || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 export const pad = (n) => String(n).padStart(2, '0');
+// Monthly series: rule 'w1-1' = 1st Monday … 'wL-5' = last Friday (1 = Monday), 'd5' = the 5th, 'dL' = last day of the month.
+export const MONTHLY_RE = /^(w[1-4L]-[1-7]|d([1-9]|1[0-9]|2[0-8]|L))$/;
+export function monthlyDate(rule, y, m) { // the meeting day of that month (m = 0…11)
+  if (rule[0] === 'd') return new Date(y, m, rule === 'dL' ? new Date(y, m + 1, 0).getDate() : Number(rule.slice(1)), 12);
+  const [wk, dow] = rule.slice(1).split('-'), js = Number(dow) % 7; // JS: 0 = Sunday
+  if (wk === 'L') { const d = new Date(y, m + 1, 0, 12); while (d.getDay() !== js) d.setDate(d.getDate() - 1); return d; }
+  const d = new Date(y, m, 1, 12); while (d.getDay() !== js) d.setDate(d.getDate() + 1);
+  d.setDate(d.getDate() + 7 * (Number(wk) - 1)); return d;
+}
+export function nextMonthly(rule, from = new Date()) { // first meeting day on or after `from`
+  if (!MONTHLY_RE.test(rule || '')) return null;
+  const f = new Date(from.getFullYear(), from.getMonth(), from.getDate(), 12);
+  for (let k = 0; k < 13; k++) { const d = monthlyDate(rule, f.getFullYear(), f.getMonth() + k); if (d >= f) return d; }
+  return null;
+}
+export function monthlyLabel(rule) {
+  if (!MONTHLY_RE.test(rule || '')) return '';
+  if (rule[0] === 'd') return rule === 'dL' ? t('mLastDay') : t('mDayN', { n: rule.slice(1) });
+  const [wk, dow] = rule.slice(1).split('-');
+  return `${t(`wk_${wk}`)} ${new Date(2024, 0, Number(dow), 12).toLocaleDateString(locale(), { weekday: 'long' })}`; // 1 Jan 2024 = Monday
+}
 export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = () => isoDate(new Date());
 export const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return isoDate(d); };
